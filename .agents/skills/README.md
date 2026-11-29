@@ -23,7 +23,7 @@ Shipped skills:
 | `lapis` | Vault search and read through `lapis --json` (`lapis.nu`), and `reindex` of one note in the index. It writes no note |
 | `facet` | Read-only request history through `facet … --json` (`facet.nu`). No bodies, blobs, or `request run` |
 | `geode` | Metadata-only custody status through `geode --output json` (`geode.nu`). Anything else is refused |
-| `phantom` | Code graph through `phantom-fractal --json` (`phantom.nu`): where, callers, impact, path, co-change. Copied byte for byte from Phantom `main` at `ee8a28b7173c35a7849f37176229e300f5838c6d` |
+| `phantom` | Code graph through `phantom-fractal --json` (`phantom.nu`): where, callers, impact, path, co-change. Copied byte for byte from Phantom `main` at `b2fd25f813e49b05427c856a4c1643466e6a1ae7` |
 | `tops-verify` | Recipe only (`SKILL.md`): `phantomq diff-impact`, a focused edit, then `cargo-tops gate`, `gotops gate`, or `webtops gate` |
 | `goal-pack` | Multi-role goal pack from one compact Nickel intent: hub, REVIEW, SPEC, CHECKLIST, RUBRIC, GOAL, schemas, briefs. Contracts judge the fence cap, standing rows, forbidden phrases, ownership, and step ids before any file is written |
 

@@ -110,7 +110,7 @@ The tree in `.agents/skills/` is the source. `scripts/sync-skills` writes regula
 | `geode` | Custody status, metadata only | `nu geode.nu`, over `geode --output json` |
 | `phantom` | Code graph on an indexed **Rust or Go** tree: where a name is defined, callers, impact, call paths, co-change | `nu phantom.nu`, over `phantom-fractal` on `PATH` or `$PHANTOM_FRACTAL_BIN` |
 | `sirius` | Bounded **Rust and Go** AST/LSP navigation, verification, and diff-scoped governance (sigs, explain, impact, check, test, trust, review, and related verbs) | `nu sirius.nu`, over `sirius` / `sirius-cli` with `--format json` (fail-closed JSON envelope); copied byte-for-byte from [VirtualMachinist/sirius](https://github.com/VirtualMachinist/sirius); no Phantom, POIRE, or TOPS coupling |
-| `tops-verify` | A recipe: what a change reaches (`phantomq diff-impact`), a focused edit, then the TOPS gate (`cargo-tops`, `gotops`, `webtops`) for Rust or Go repos | `SKILL.md` only; each step is its own call |
+| `tops-verify` | A recipe: what a change reaches on an indexed **Rust or Go** tree (`phantomq diff-impact`), a focused edit, then the TOPS gate (`cargo-tops`, `gotops`, `webtops`) | `SKILL.md` only; each step is its own call |
 | `goal-pack` | A multi-role goal pack (hub, REVIEW, SPEC, CHECKLIST, RUBRIC, GOAL, schemas, briefs) from one Nickel intent, judged by contracts before any write | `nu materialize.nu`, over `nickel export`; `law.ncl` holds the contracts |
 | `check` | Shadow diff check | `jev-router --check` |
 | `laws` | Legacy formal-laws skill (**Bend retired as direction** — see [Platforms and status](#platforms-and-status)); still contains `LAWS.bend` / `PROOF.bend` on `main` until a migration PR removes them | `scripts/bend-gate.sh` runs `bend` on the proof today |
@@ -124,7 +124,7 @@ Lapis, Facet, Geode, and Phantom default to skill plus CLI. Their MCP servers (`
 
 ### Install and drift
 
-`programs.bezel.enable` copies each skill directory, as regular files, into `~/.agents/skills`, `~/.claude/skills`, `~/.grok/skills`, and `.cursor/skills`. A file whose bytes already match is left alone, mode included. A managed file with different bytes, or a symlink in its place, stops the activation with a drift report and no writes. Repair with `scripts/install-user-skills.sh --force .agents/skills "$HOME"`, or report only with `--check`. Unrelated skill directories stay in place.
+`programs.bezel.enable` copies each skill directory, as regular files, into `~/.agents/skills`, `~/.claude/skills`, `~/.grok/skills`, and `~/.cursor/skills`. A file whose bytes already match is left alone, mode included. A managed file with different bytes, or a symlink in its place, stops the activation with a drift report and no writes. Repair with `scripts/install-user-skills.sh --force .agents/skills "$HOME"`, or report only with `--check`. Unrelated skill directories stay in place.
 
 ### Private-name guard
 

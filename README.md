@@ -7,7 +7,7 @@
 </p>
 
 <p align="center">
-  A harness overlay: skills, a Jev toolkit, and adapters.<br>
+  The bridle on an agent harness you already run.<br>
   <strong>a Hedronite setting.</strong><br>
 </p>
 
@@ -26,20 +26,27 @@
   <a href="#jev">Jev</a> ·
   <a href="#packages-and-names">Packages and names</a> ·
   <a href="#platforms-and-status">Platforms and status</a> ·
+  <a href="#direction-planned">Direction (planned)</a> ·
   <a href="#contributing">Contributing</a>
 </p>
 
 ---
 
-Bezel adds skills, a policy gate, and adapters to an agent harness you already run. You keep the harness. This repository holds no harness source.
+Bezel is **the bridle** on an agent harness you already run. Every model keeps the harness it was trained in. Bezel adds three functions:
+
+- **Reins** — steer at the moment of decision: the better path, the callers an edit will touch, the gate that has not run.
+- **Bit** — a bidirectional confidence signal the rider can read and the agent can act on.
+- **Blinders** — fewer permission prompts, skills in place of heavy tool schemas, and compact gate output.
+
+Bezel renders no UI, holds no harness source, and replaces no model's tool loop. This repository ships skills, a shadow policy gate, and adapters—not a harness.
 
 ## What Bezel is
 
-One Nix flake ships four pieces:
+On `main` today, one Nix flake ships four pieces:
 
 | Piece | What you get |
 | --- | --- |
-| Skills | `.agents/skills/`, the flake's only skills tree (`inputs.skills`). Skills for Lapis (read, plus `reindex`), Facet and Geode (read-only); Phantom's code-graph skill; `tops-verify`, a verify recipe; `goal-pack`, which renders a goal pack from a Nickel intent; and the `check` and `laws` skills. Each skill is a short `SKILL.md` plus a Nushell or Nickel body. |
+| Skills | `.agents/skills/`, the flake's only skills tree (`inputs.skills`). Lapis, Facet, and Geode (read-only); Phantom's code-graph skill (Rust and Go); `sirius` for bounded AST/LSP navigation; `tops-verify`, a verify recipe; `goal-pack`, which renders a goal pack from a Nickel intent; and the `check` and `laws` skills. Each skill is a short `SKILL.md` plus a Nushell or Nickel body. |
 | Jev | `jev-router`, a Rust binary built from [`crates/bezel-bridle`](crates/bezel-bridle). It prints one JSON verdict per call: loop-stop, a shadow diff check, permission catalogs, a small tool catalog, and typed MCP calls. Shadow is the default, and shadow never blocks. |
 | Adapters | `cursor-agent-jev` runs the gate, then execs `cursor-agent`. `grok-build-jev` is the Grok Build PreToolUse adapter. |
 | omp wrap, optional | `bezel-omp` runs your `omp` with an overlay that keeps one-line JSON skill replies whole. |
@@ -101,14 +108,15 @@ The tree in `.agents/skills/` is the source. `scripts/sync-skills` writes regula
 | `lapis` | Vault search (`--mode bm25\|hybrid\|vector`), read (`--section`, `--max-bytes`), links, recent notes, status (`--brief`), and `reindex` of one note in the index | `nu lapis.nu`, over `lapis --json` |
 | `facet` | Request history, read-only | `nu facet.nu`, over `facet … --json` |
 | `geode` | Custody status, metadata only | `nu geode.nu`, over `geode --output json` |
-| `phantom` | Code graph: where a name is defined, callers, impact, call paths, co-change | `nu phantom.nu`, over `phantom-fractal` on `PATH` or `$PHANTOM_FRACTAL_BIN` |
-| `tops-verify` | A recipe: what a change reaches (`phantomq diff-impact`), a focused edit, then the TOPS gate (`cargo-tops`, `gotops`, `webtops`) | `SKILL.md` only; each step is its own call |
+| `phantom` | Code graph on an indexed **Rust or Go** tree: where a name is defined, callers, impact, call paths, co-change | `nu phantom.nu`, over `phantom-fractal` on `PATH` or `$PHANTOM_FRACTAL_BIN` |
+| `sirius` | Bounded **Rust and Go** AST/LSP navigation, verification, and diff-scoped governance (sigs, explain, impact, check, test, trust, review, and related verbs) | `nu sirius.nu`, over `sirius` / `sirius-cli` with `--format json` (fail-closed JSON envelope); copied byte-for-byte from [VirtualMachinist/sirius](https://github.com/VirtualMachinist/sirius); no Phantom, POIRE, or TOPS coupling |
+| `tops-verify` | A recipe: what a change reaches on an indexed **Rust or Go** tree (`phantomq diff-impact`), a focused edit, then the TOPS gate (`cargo-tops`, `gotops`, `webtops`) | `SKILL.md` only; each step is its own call |
 | `goal-pack` | A multi-role goal pack (hub, REVIEW, SPEC, CHECKLIST, RUBRIC, GOAL, schemas, briefs) from one Nickel intent, judged by contracts before any write | `nu materialize.nu`, over `nickel export`; `law.ncl` holds the contracts |
 | `check` | Shadow diff check | `jev-router --check` |
-| `laws` | The bridle's laws in Bend (`LAWS.bend`, `PROOF.bend`) | `scripts/bend-gate.sh` runs `bend` on the proof. Bend checks the laws; it is not the hook. |
+| `laws` | Legacy formal-laws skill (**Bend retired as direction** — see [Platforms and status](#platforms-and-status)); still contains `LAWS.bend` / `PROOF.bend` on `main` until a migration PR removes them | `scripts/bend-gate.sh` runs `bend` on the proof today |
 | `bootstrap` | Placeholder so the input is a valid skills directory | none |
 
-Facet and Geode print one envelope: `{ ok, command, exit, data, error }`. Lapis prints `{ ok, command, data }` (with `meta` when there is more to page or the index lags the disk), or `{ ok: false, command, error: { kind, message, exit } }`. It writes no note: `reindex` writes only the index. Its `SKILL.md` calls it as `lapisq`, an optional shim on `PATH` for `nu lapis.nu` that Bezel does not install. Facet never requests bodies, blobs, `diff --bodies`, or `request run`. Geode refuses every command that is not metadata. `phantom` is a byte copy of Phantom `main`, never edited here, and keeps Phantom's own envelope. Its `index` may run whenever the index is missing or stale; it writes only to Phantom's data directory. For an indexed repository, Phantom's README has a short `AGENTS.md` block that points an agent at the skill, so its first call can be the question without reading `SKILL.md`. `tops-verify` keeps the gate outside `phantom.nu`: Phantom never runs one, and its list of callers and tests never narrows what a gate runs. `goal-pack` layers `law.ncl & org overlay & pack intent`: an upper layer binds `law.list_floor` to its own list, so a later layer can add rules but never drop one. Details for both, and the commit Phantom was copied from, are in [`.agents/skills/README.md`](.agents/skills/README.md).
+Facet and Geode print one envelope: `{ ok, command, exit, data, error }`. Lapis prints `{ ok, command, data }` (with `meta` when there is more to page or the index lags the disk), or `{ ok: false, command, error: { kind, message, exit } }`. It writes no note: `reindex` writes only the index. Its `SKILL.md` calls it as `lapisq`, an optional shim on `PATH` for `nu lapis.nu` that Bezel does not install. Facet never requests bodies, blobs, `diff --bodies`, or `request run`. Geode refuses every command that is not metadata. `phantom` is a byte copy of Phantom `main`, never edited here, and keeps Phantom's own envelope. Its `index` may run whenever the index is missing or stale; it writes only to Phantom's data directory. For an indexed repository, Phantom's README has a short `AGENTS.md` block that points an agent at the skill, so its first call can be the question without reading `SKILL.md`. `sirius` wraps the Sirius CLI with a fail-closed envelope and forwards `--format json` only. `tops-verify` keeps the gate outside `phantom.nu`: Phantom never runs one, and its list of callers and tests never narrows what a gate runs. `goal-pack` layers `law.ncl & org overlay & pack intent`: an upper layer binds `law.list_floor` to its own list, so a later layer can add rules but never drop one. Details for both, and the commit Phantom was copied from, are in [`.agents/skills/README.md`](.agents/skills/README.md).
 
 ### Skills first, MCP still shipped
 
@@ -196,7 +204,41 @@ If a later oh-my-pi release drops a platform, `packages/omp-pin.nix` throws for 
 - `jev-router` is the Rust `bezel-bridle` 0.2.1 binary. The JavaScript prototype it replaced has been removed.
 - Live transport is off. Every Jev surface defaults to shadow.
 - Skills ship from one tree and install as regular files. MCP stays supported.
-- Bend checks the laws in `.agents/skills/laws`; it does not run the hook.
+- **Formal laws:** Bezel's direction is **Lean 4** core specs plus deterministic conformance corpora, not Bend. On `main` today the legacy `laws` skill (`.agents/skills/laws`, `scripts/bend-gate.sh`) is still present until an upcoming Bend-retirement / Lean 4 migration PR removes it; this README does not imply those files are already gone.
+
+## Direction (planned)
+
+**Planned direction, not yet shipped on `main`.** The bullets below describe where Bezel is headed; they are not claims about the tree you have checked out unless noted elsewhere in this file.
+
+### Three-point bridle lifecycle
+
+1. **Launch (`bezel ride`).** Read one compiled JSON lock (extending `goal.instance.json` from `goal-pack`'s `law.ncl`, with no Nickel at ride time) and project native hooks, skills, and sandbox settings into the harness without touching its terminal stream.
+2. **Call.** Structural event parsing (replacing key-scan), grounds evaluation, host-dialect replies, and post-edit guidance (Phantom callers/impact, kit readers).
+3. **Stop.** Run declared TOPS gates, read `vacuous` / `skip` / `not-run` reports, bounce the agent back with compact reasons (bounded retries), or emit a done receipt (done-confidence, grounds, lock hash).
+
+### Verdicts, grounds, and vouching
+
+Four working verdicts — **`go`**, **`steer`**, **`check`**, **`hold`** — grounded in **Law**, **Evidence**, and **Judgment**. Reversibility sets the bar: external or irreversible actions never earn `go` on judgment alone; secret paths earn `hold` with a steer toward Geode. **`go`** is vouching via native `permission-request` hooks once shadow false-go rates clear a target.
+
+### Model-agnostic judge seat
+
+A unified three-shape decision contract (`predicate` / `noul`, `choice`, `score`, plus refusals) across providers (TypeSafe Jev, OpenAI Decisions, Google Gemini Decisions, local models) or an **empty seat** where law and evidence still produce verdicts. Transport stays **Facet** (no vendor SDKs linked in `bezel-bridle`); thresholds calibrate per provider against target error rates rather than hardcoded Jev constants. Jev is no longer the default judge.
+
+### Retiring Bend → Lean 4 and TOPS lifecycle
+
+Pure **Lean 4** core specs emit deterministic `conformance/*.json` corpora replayed natively by Rust, Go, and TypeScript (paired with Kani / fuzzing at dirty parse and arithmetic boundaries), wired across:
+
+- **Before** — `lean_spec` in `goal-pack`
+- **During** — Bezel skills, Phantom, and fast kit readers
+- **After** — corpus ties and TOPS CI and stop gates
+
+### Shared Lua plugin seat
+
+One portable `.lua` plugin per tool in its tool repo (`phantom.lua`, `geode.lua`, TOPS kits), run by a shared Rust Lua host embedded across Bezel, HedronITE, and a standalone runner (`bezel-bridle` stays stdlib-only).
+
+### Harness mounts and HedronITE
+
+Explicit capability adapters with tested fail-closed modes for Claude Code, Codex, Cursor, Grok Build, `omp` / `pi`, and Antigravity, plus native bridle embedding planned for HedronITE.
 
 ## Contributing
 

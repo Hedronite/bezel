@@ -1,11 +1,11 @@
-#!/usr/bin/env bash
-# Fake sirius binary for deterministic sirius.nu contract tests.
-set -euo pipefail
+#!/bin/sh
+# Fake sirius binary for deterministic sirius.nu contract tests (POSIX sh).
+set -eu
 
 TRACE="${SIRIUS_STUB_TRACE:-}"
 CASE="${SIRIUS_STUB_CASE:-ok}"
 
-if [[ -n "$TRACE" ]]; then
+if [ -n "$TRACE" ]; then
   python3 - "$TRACE" "$CASE" "$@" <<'PY'
 import json, sys
 path, case = sys.argv[1], sys.argv[2]
@@ -17,18 +17,24 @@ fi
 
 sub=""
 for a in "$@"; do
-  case "$a" in
+  case $a in
     --*) ;;
-    sigs|explain|impact|check|test|trust|review|holes|profile|doctor) sub="$a"; break ;;
+    sigs|explain|impact|check|test|trust|review|holes|profile|doctor)
+      sub=$a
+      break
+      ;;
   esac
 done
 
 emit() {
   printf '%s\n' "$1"
-  exit "${2:-0}"
+  if [ -n "${2-}" ]; then
+    exit "$2"
+  fi
+  exit 0
 }
 
-case "$CASE" in
+case $CASE in
   workspace_unresolved_stderr)
     emit '{"ok":false,"code":"workspace_unresolved","message":"no workspace workspace_unresolved"}' 1
     ;;
@@ -48,14 +54,14 @@ case "$CASE" in
     emit '{"incomplete":true,"symbols":[],"status":"ok"}' 0
     ;;
   nonzero)
-  printf '{"ok":false,"code":"sirius_error","message":"boom"}\n' >&2
+    printf '{"ok":false,"code":"sirius_error","message":"boom"}\n' >&2
     exit 2
     ;;
   doctor_ok)
     emit '{"ok":true,"status":"ready","tools":{"cargo":true}}' 0
     ;;
   ok)
-    case "$sub" in
+    case $sub in
       sigs) emit '{"status":"ok","symbols":[{"name":"main"}],"budget":1500}' 0 ;;
       explain) emit '{"status":"ok","symbol":{"name":"foo"}}' 0 ;;
       impact) emit '{"status":"ok","symbol":{"name":"foo"},"callers":[]}' 0 ;;

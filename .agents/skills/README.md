@@ -24,6 +24,7 @@ Shipped skills:
 | `facet` | Read-only request history through `facet … --json` (`facet.nu`). No bodies, blobs, or `request run` |
 | `geode` | Metadata-only custody status through `geode --output json` (`geode.nu`). Anything else is refused |
 | `phantom` | Code graph through `phantom-fractal --json` (`phantom.nu`): where, callers, impact, path, co-change. Copied byte for byte from Phantom `main` at `ddf22acaa4bf351133e97f3e095b946b595bf5d4` |
+| `sirius` | Sirius CLI through `sirius.nu` (12 verbs, `--format json` only): sigs, lookup, explain, impact, check, test, trust, review, holes, profile, doctor, help. Copied byte for byte from VirtualMachinist/sirius at `06feeecc03484f92cf88a4e5f14a67d4e7cdee8c` |
 | `tops-verify` | Recipe only (`SKILL.md`): `phantomq diff-impact`, a focused edit, then `cargo-tops gate`, `gotops gate`, or `webtops gate` |
 | `goal-pack` | Multi-role goal pack from one compact Nickel intent: hub, REVIEW, SPEC, CHECKLIST, RUBRIC, GOAL, schemas, briefs. Contracts judge the fence cap, standing rows, forbidden phrases, ownership, and step ids before any file is written |
 

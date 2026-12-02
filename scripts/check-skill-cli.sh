@@ -25,7 +25,8 @@ for f in \
   lapis/SKILL.md lapis/lapis.nu \
   facet/SKILL.md facet/facet.nu \
   geode/SKILL.md geode/geode.nu \
-  tops-verify/SKILL.md
+  tops-verify/SKILL.md \
+  sirius/SKILL.md sirius/sirius.nu
 do
   [[ -f "$skills/$f" ]] || fail "missing $skills/$f"
 done
@@ -1472,6 +1473,35 @@ if sorted(doc.get("lengths", [])) != [7, 9]:
     raise SystemExit(f"bad lengths: {doc}")
 PY
 
+
+
+
+
+# ---------- sirius (VirtualMachinist/sirius skill, byte copy) ----------
+sirius=$skills/sirius
+for f in SKILL.md sirius.nu fixtures/stub-sirius.sh contract/run.nu; do
+  [[ -f "$sirius/$f" ]] || fail "missing $sirius/$f"
+done
+[[ -x "$sirius/fixtures/stub-sirius.sh" ]] || fail "sirius stub is not executable"
+grep -qF '{ ok, command, exit_code, code, data, error, stderr }' "$sirius/SKILL.md" \
+  || fail "sirius SKILL.md does not document the envelope"
+grep -q 'nu sirius.nu' "$sirius/SKILL.md" || fail "sirius SKILL.md does not call sirius.nu"
+grep -qF 'binary_not_found' "$sirius/SKILL.md" || fail "sirius SKILL.md does not document binary_not_found"
+grep -q 'no_targets' "$sirius/SKILL.md" || fail "sirius SKILL.md does not document no_targets"
+grep -q -- '--json' "$sirius/SKILL.md" || fail "sirius SKILL.md does not forbid --json"
+grep -qF '06feeecc03484f92cf88a4e5f14a67d4e7cdee8c' "$sirius/SKILL.md" \
+  || fail "sirius SKILL.md does not pin upstream sirius.nu sha commit"
+if grep -niE 'phantom|poire|tops|bezel' "$sirius/sirius.nu"; then
+  fail "sirius.nu must not reference other Hedronite tools"
+fi
+if grep -nE '/(Users|home)/|localhost|@[A-Za-z0-9._-]+\.(com|dev|net)' \
+  "$sirius/SKILL.md" "$sirius/sirius.nu"; then
+  fail "sirius skill files contain a private-looking path, host, or address"
+fi
+export BEZEL_SIRIUS_SKILL_DIR="$sirius"
+export SIRIUS_BIN="$sirius/fixtures/stub-sirius.sh"
+cd "$root"
+"$nu" --no-config-file "$sirius/contract/run.nu" || fail "sirius contract tests failed"
 unset BEZEL_PRIVATE_HASHES || true
 status=0
 bash "$guard" --hash-file "$priv/hashes.json" "$priv/clean" >"$priv/out" 2>"$priv/err" || status=$?

@@ -398,3 +398,23 @@ mod tests {
         );
     }
 }
+#[cfg(kani)]
+mod kani_proofs {
+    use super::{parse_json, JsonError};
+
+    #[kani::proof]
+    fn duplicate_keys_fail_closed() {
+        assert!(matches!(
+            parse_json(r#"{"k":1,"k":2}"#),
+            Err(JsonError::DuplicateKey)
+        ));
+    }
+
+    #[kani::proof]
+    fn trailing_garbage_fails_closed() {
+        assert!(matches!(
+            parse_json("{}!"),
+            Err(JsonError::TrailingGarbage)
+        ));
+    }
+}

@@ -141,7 +141,7 @@ pub fn is_secret_path(path: &str) -> bool {
     let lower = norm.to_ascii_lowercase();
     let base = norm.rsplit('/').next().unwrap_or(&norm);
     let base_lower = base.to_ascii_lowercase();
-    if base == ".env" || base_lower.starts_with(".env.") {
+    if base_lower == ".env" || base_lower.starts_with(".env.") {
         return true;
     }
     if base_lower.ends_with(".pem") || base_lower.ends_with(".p12") || base_lower.ends_with(".key") {

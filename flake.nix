@@ -434,7 +434,6 @@
             cp ${./docs/POLICY-MAP.md} "$work/docs/POLICY-MAP.md"
             cp ${./packages/cursor-agent-jev.nix} "$work/packages/cursor-agent-jev.nix"
             cp ${./packages/bezel-planes-shim.sh} "$work/packages/bezel-planes-shim.sh"
-            cp -r ${./.agents/skills}/laws "$work/.agents/skills/laws"
             chmod -R u+w "$work"
             test -f "$work/crates/bezel-bridle/src/oracle.rs"
             cargo test --offline --manifest-path "$work/crates/bezel-bridle/Cargo.toml"

@@ -68,11 +68,6 @@ mod tests {
         std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
     }
 
-    fn laws_sentence() -> String {
-        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../.agents/skills/laws/LAWS.bend");
-        std::fs::read_to_string(&path).unwrap_or_else(|err| panic!("read {}: {err}", path.display()))
-    }
-
     /// F4 is a git-produced deletion, not a hand-written diff.
     fn real_deletion_diff() -> String {
         let dir = std::env::temp_dir().join(format!("bezel-bridle-f4-{}", std::process::id()));
@@ -138,9 +133,6 @@ mod tests {
         assert_eq!(report.status, "no_diff");
         assert!(!report.approval);
         assert!(report.empty_findings_are_not_approval);
-        let law = laws_sentence();
-        assert!(law.contains("law empty_findings_are_not_approval:"));
-        assert!(law.contains("{approval(Empty{}) == No{} : Approval}"));
     }
 
     #[test]

@@ -46,7 +46,7 @@ On `main` today, one Nix flake ships four pieces:
 
 | Piece | What you get |
 | --- | --- |
-| Skills | `.agents/skills/`, the flake's only skills tree (`inputs.skills`). Lapis, Facet, and Geode (read-only); Phantom's code-graph skill (Rust and Go); `sirius` for bounded AST/LSP navigation; `tops-verify`, a verify recipe; `goal-pack`, which renders a goal pack from a Nickel intent; and the `check` and `laws` skills. Each skill is a short `SKILL.md` plus a Nushell or Nickel body. |
+| Skills | `.agents/skills/`, the flake's only skills tree (`inputs.skills`). Lapis, Facet, and Geode (read-only); Phantom's code-graph skill (Rust and Go); `sirius` for bounded AST/LSP navigation; `tops-verify`, a verify recipe; `goal-pack`, which renders a goal pack from a Nickel intent; and the `check` skill. Each skill is a short `SKILL.md` plus a Nushell or Nickel body. |
 | Jev | `jev-router`, a Rust binary built from [`crates/bezel-bridle`](crates/bezel-bridle). It prints one JSON verdict per call: loop-stop, a shadow diff check, permission catalogs, a small tool catalog, and typed MCP calls. Shadow is the default, and shadow never blocks. |
 | Adapters | `cursor-agent-jev` runs the gate, then execs `cursor-agent`. `grok-build-jev` is the Grok Build PreToolUse adapter. |
 | omp wrap, optional | `bezel-omp` runs your `omp` with an overlay that keeps one-line JSON skill replies whole. |
@@ -113,7 +113,6 @@ The tree in `.agents/skills/` is the source. `scripts/sync-skills` writes regula
 | `tops-verify` | A recipe: what a change reaches on an indexed **Rust or Go** tree (`phantomq diff-impact`), a focused edit, then the TOPS gate (`cargo-tops`, `gotops`, `webtops`) | `SKILL.md` only; each step is its own call |
 | `goal-pack` | A multi-role goal pack (hub, REVIEW, SPEC, CHECKLIST, RUBRIC, GOAL, schemas, briefs) from one Nickel intent, judged by contracts before any write | `nu materialize.nu`, over `nickel export`; `law.ncl` holds the contracts |
 | `check` | Shadow diff check | `jev-router --check` |
-| `laws` | Legacy formal-laws skill (**Bend retired as direction** — see [Platforms and status](#platforms-and-status)); still contains `LAWS.bend` / `PROOF.bend` on `main` until a migration PR removes them | `scripts/bend-gate.sh` runs `bend` on the proof today |
 | `bootstrap` | Placeholder so the input is a valid skills directory | none |
 
 Facet and Geode print one envelope: `{ ok, command, exit, data, error }`. Lapis prints `{ ok, command, data }` (with `meta` when there is more to page or the index lags the disk), or `{ ok: false, command, error: { kind, message, exit } }`. It writes no note: `reindex` writes only the index. Its `SKILL.md` calls it as `lapisq`, an optional shim on `PATH` for `nu lapis.nu` that Bezel does not install. Facet never requests bodies, blobs, `diff --bodies`, or `request run`. Geode refuses every command that is not metadata. `phantom` is a byte copy of Phantom `main`, never edited here, and keeps Phantom's own envelope. Its `index` may run whenever the index is missing or stale; it writes only to Phantom's data directory. For an indexed repository, Phantom's README has a short `AGENTS.md` block that points an agent at the skill, so its first call can be the question without reading `SKILL.md`. `sirius` wraps the Sirius CLI with a fail-closed envelope and forwards `--format json` only. `tops-verify` keeps the gate outside `phantom.nu`: Phantom never runs one, and its list of callers and tests never narrows what a gate runs. `goal-pack` layers `law.ncl & org overlay & pack intent`: an upper layer binds `law.list_floor` to its own list, so a later layer can add rules but never drop one. Details for both, and the commit Phantom was copied from, are in [`.agents/skills/README.md`](.agents/skills/README.md).
@@ -204,7 +203,7 @@ If a later oh-my-pi release drops a platform, `packages/omp-pin.nix` throws for 
 - `jev-router` is the Rust `bezel-bridle` 0.2.1 binary. The JavaScript prototype it replaced has been removed.
 - Live transport is off. Every Jev surface defaults to shadow.
 - Skills ship from one tree and install as regular files. MCP stays supported.
-- **Formal laws:** Bezel's direction is **Lean 4** core specs plus deterministic conformance corpora, not Bend. On `main` today the legacy `laws` skill (`.agents/skills/laws`, `scripts/bend-gate.sh`) is still present until an upcoming Bend-retirement / Lean 4 migration PR removes it; this README does not imply those files are already gone.
+- **Formal laws:** Bezel's direction is **Lean 4** core specs plus deterministic conformance corpora. Bend and the legacy `laws` skill have been removed from this tree; the Lean 4 spec lands in a follow-up PR.
 
 ## Direction (planned)
 

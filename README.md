@@ -203,7 +203,7 @@ If a later oh-my-pi release drops a platform, `packages/omp-pin.nix` throws for 
 - `jev-router` is the Rust `bezel-bridle` 0.2.1 binary. The JavaScript prototype it replaced has been removed.
 - Live transport is off. Every Jev surface defaults to shadow.
 - Skills ship from one tree and install as regular files. MCP stays supported.
-- **Formal laws:** Bezel's direction is **Lean 4** core specs plus deterministic conformance corpora. Bend and the legacy `laws` skill have been removed from this tree; the Lean 4 spec lands in a follow-up PR.
+- **Formal laws:** Bridle verdict law is [`spec/bridle_verdict.lean`](spec/bridle_verdict.lean) (pure Lean 4, 432 exhaustive cases). The deterministic corpus is [`conformance/bridle_verdict.json`](conformance/bridle_verdict.json); regenerate and byte-compare with [`scripts/lean-corpus-check.sh`](scripts/lean-corpus-check.sh) (uses `nixpkgs#lean4` or `LEAN=lean`). Adopters replay the corpus in Rust (G3); no Lean at runtime.
 
 ## Direction (planned)
 

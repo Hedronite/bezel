@@ -370,3 +370,21 @@ pub fn choice_family(class_id: &str) -> &'static [&'static str] {
         _ => &[],
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::match_pretool_class;
+    use crate::check::is_secret_path;
+
+    #[kani::proof]
+    fn env_basenames_are_secret_case_folded() {
+        assert!(is_secret_path(".env"));
+        assert!(is_secret_path(".ENV"));
+    }
+
+    #[kani::proof]
+    fn read_tools_map_to_read_class() {
+        assert_eq!(match_pretool_class("read_file").map(|row| row.0), Some("read"));
+        assert_eq!(match_pretool_class("Read").map(|row| row.0), Some("read"));
+    }
+}

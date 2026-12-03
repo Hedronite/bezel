@@ -19,7 +19,6 @@ Shipped skills:
 | --- | --- |
 | `bootstrap` | Placeholder so the input is a valid skills directory (`*/SKILL.md`) |
 | `check` | Shadow Jev-first diff check (`jev-router --check`). Empty findings ≠ approval |
-| `laws` | Bend2 `LAWS.bend` for the bridle. The harness loads it. Bezel does not become the harness |
 | `lapis` | Vault search and read through `lapis --json` (`lapis.nu`), and `reindex` of one note in the index. It writes no note |
 | `facet` | Read-only request history through `facet … --json` (`facet.nu`). No bodies, blobs, or `request run` |
 | `geode` | Metadata-only custody status through `geode --output json` (`geode.nu`). Anything else is refused |

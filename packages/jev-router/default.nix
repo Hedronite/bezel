@@ -40,7 +40,6 @@ stdenv.mkDerivation {
     cp ${repoRoot}/docs/POLICY-MAP.md "$work/docs/POLICY-MAP.md"
     cp ${repoRoot}/packages/cursor-agent-jev.nix "$work/packages/cursor-agent-jev.nix"
     cp ${repoRoot}/packages/bezel-planes-shim.sh "$work/packages/bezel-planes-shim.sh"
-    cp -r ${repoRoot}/.agents/skills/laws "$work/.agents/skills/laws"
     chmod -R u+w "$work"
     echo "bezel-bridle oracle fixtures"
     export CARGO_TARGET_DIR=$work/target

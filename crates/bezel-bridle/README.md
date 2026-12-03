@@ -14,4 +14,4 @@ The JavaScript prototype has been removed. Its assertions live on as the unit te
 cargo test --manifest-path crates/bezel-bridle/Cargo.toml
 ```
 
-Bend laws ship as the `laws` skill in the Bezel pack. Proofs follow the modules they check.
+Formal laws will move to Lean 4 specs and conformance corpora; the bridle oracle tests in `src/oracle.rs` encode the shadow-check properties today.

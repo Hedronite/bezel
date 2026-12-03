@@ -1,6 +1,7 @@
 //! PreToolUse adapter. Stdout is one JSON line: `defer` or `deny`. Never `allow`.
 //! No client is constructed here.
 
+use crate::json::{object_get_object, object_get_string, parse_json, JsonValue};
 use crate::policy::{is_jev_bypass, pretool_hook_decision, pretool_stamp, GateVerdict, HookOut};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -30,6 +31,7 @@ pub fn modes_from_env(pairs: &[(&str, &str)]) -> Modes {
 pub struct HookEvent {
     pub tool_name: String,
     pub command: String,
+    pub path: String,
 }
 
 pub fn parse_hook_event(text: &str) -> Result<HookEvent, &'static str> {
@@ -37,36 +39,31 @@ pub fn parse_hook_event(text: &str) -> Result<HookEvent, &'static str> {
     if raw.is_empty() {
         return Err("empty");
     }
-    if !raw.starts_with('{') {
+    let value = parse_json(raw).map_err(|_| "malformed")?;
+    let JsonValue::Object(top) = value else {
         return Err("malformed");
-    }
-    let tool_name = json_string(raw, "toolName")
-        .or_else(|| json_string(raw, "tool_name"))
+    };
+    let tool_name = object_get_string(&top, "toolName")
+        .or_else(|| object_get_string(&top, "tool_name"))
         .unwrap_or_default();
-    let command = json_string(raw, "command").unwrap_or_default();
-    Ok(HookEvent { tool_name, command })
-}
-
-fn json_string(text: &str, key: &str) -> Option<String> {
-    let needle = format!("\"{key}\"");
-    let idx = text.find(&needle)?;
-    let rest = text[idx + needle.len()..].trim_start().strip_prefix(':')?.trim_start();
-    let rest = rest.strip_prefix('"')?;
-    let mut out = String::new();
-    let mut chars = rest.chars();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' {
-            if let Some(next) = chars.next() {
-                out.push(next);
-            }
-            continue;
-        }
-        if ch == '"' {
-            return Some(out);
-        }
-        out.push(ch);
-    }
-    None
+    let (command, path) = if let Some(nested) = object_get_object(&top, &["toolInput", "tool_input"]) {
+        let command = object_get_string(nested, "command").unwrap_or_default();
+        let path = object_get_string(nested, "path")
+            .or_else(|| object_get_string(nested, "file_path"))
+            .unwrap_or_default();
+        (command, path)
+    } else {
+        let command = object_get_string(&top, "command").unwrap_or_default();
+        let path = object_get_string(&top, "path")
+            .or_else(|| object_get_string(&top, "file_path"))
+            .unwrap_or_default();
+        (command, path)
+    };
+    Ok(HookEvent {
+        tool_name,
+        command,
+        path,
+    })
 }
 
 fn uncertain(modes: &Modes) -> HookOut {
@@ -289,7 +286,7 @@ fn write_empty_hook() -> (HookOut, String) {
         typed: None,
     })
     .expect("write permission");
-    let reason = json_string(&permission.json, "reason").unwrap_or_default();
+    let reason = json_field_string(&permission.json, "reason").unwrap_or_default();
     let mut parent = crate::policy::GateVerdict::simple("shadow", "continue", "auto", false);
     parent.permission = Some(surface_from(&permission));
     let hook = hook_of("search_replace", &[], Some(parent));
@@ -311,6 +308,7 @@ fn hook_of(tool: &str, env: &[(&str, &str)], verdict: Option<crate::policy::Gate
     let event = HookEvent {
         tool_name: tool.to_string(),
         command: String::new(),
+        path: String::new(),
     };
     decide_hook(&event, &modes_from_env(env), verdict.as_ref())
 }
@@ -354,12 +352,16 @@ pub fn smoke_decision_log(dir: &std::path::Path) -> std::io::Result<DecisionLog>
     Ok(DecisionLog { path, lines })
 }
 
+fn json_field_string(text: &str, key: &str) -> Option<String> {
+    let value = parse_json(text.trim()).ok()?;
+    let JsonValue::Object(obj) = value else {
+        return None;
+    };
+    object_get_string(&obj, key)
+}
+
 fn json_hold(text: &str) -> Option<String> {
-    let key = "\"hold\":\"";
-    let start = text.find(key)? + key.len();
-    let rest = &text[start..];
-    let end = rest.find('"')?;
-    Some(rest[..end].to_string())
+    json_field_string(text, "hold")
 }
 
 /// Same entry `bezel-bridle hook` uses. Stdin JSON in, one JSON line out, exit 2 on deny.
@@ -370,6 +372,7 @@ pub fn hook_command(stdin: &str, env: &[(&str, &str)]) -> (i32, String) {
     let event = parse_hook_event(stdin).unwrap_or(HookEvent {
         tool_name: String::new(),
         command: String::new(),
+        path: String::new(),
     });
     let first = decide_hook(&event, &modes, None);
     let matched = !event.tool_name.is_empty()
@@ -418,6 +421,7 @@ pub fn hook_on_text(text: &str, modes: &Modes, verdict: Option<&GateVerdict>) ->
     let event = parse_hook_event(text).unwrap_or(HookEvent {
         tool_name: String::new(),
         command: String::new(),
+        path: String::new(),
     });
     decide_hook(&event, modes, verdict)
 }

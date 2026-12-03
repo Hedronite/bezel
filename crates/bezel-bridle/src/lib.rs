@@ -8,6 +8,7 @@ mod check;
 mod cli;
 mod facts;
 mod harness;
+mod json;
 mod judge;
 mod loop_stop;
 mod permission;
@@ -33,6 +34,7 @@ pub use facts::{
     scrub_secret_text, secret_object_key, write_tool_wire, Capabilities, Edit, GatherOpts, WriteBody,
 };
 pub use judge::{matches_recorded, recorded_answer, CHECK_JUDGE, MAIN_GATE, SHADOW_WORKFLOW};
+pub use json::{parse_json, JsonError, JsonValue, object_get_object, object_get_string};
 pub use harness::{
     decide_hook, harness_config, hook_command, hook_on_text, hook_stdout, modes_from_env, parse_hook_event,
     smoke_decision_log, smoke_report, DecisionLog, HookEvent, Modes,
@@ -970,6 +972,7 @@ mod tests {
     fn g2_unmatched_bypass_and_malformed_stay_defer_or_deny() {
         let bash = HookEvent {
             command: String::new(),
+        path: String::new(),
             tool_name: "Bash".to_string(),
         };
         let bypass = decide_hook(
@@ -995,6 +998,7 @@ mod tests {
         let unmapped = decide_hook(
             &HookEvent {
                 command: String::new(),
+        path: String::new(),
                 tool_name: "read_file".to_string(),
             },
             &modes_from_env(&[("JEV_MODE", "active")]),
@@ -1017,6 +1021,7 @@ mod tests {
             assert_eq!(match_pretool_class(name).map(|row| row.0), Some("mcp"));
             let event = HookEvent {
                 command: String::new(),
+        path: String::new(),
                 tool_name: name.to_string(),
             };
             let continued = decide_hook(

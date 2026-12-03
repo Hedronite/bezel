@@ -152,6 +152,7 @@ fn decide_hook_bypass_unmatched_and_uncertain_paths() {
     let bash = HookEvent {
         tool_name: "Bash".to_string(),
         command: String::new(),
+        path: String::new(),
     };
     let bypass = decide_hook(
         &bash,
@@ -177,6 +178,7 @@ fn decide_hook_bypass_unmatched_and_uncertain_paths() {
         &HookEvent {
             tool_name: "read_file".to_string(),
             command: String::new(),
+        path: String::new(),
         },
         &modes_from_env(&[("JEV_MODE", "active")]),
         Some(&GateVerdict::simple("active", "continue", "auto", false)),

@@ -679,7 +679,9 @@ fn pretool_map_matcher_catalog_and_schema_dump() {
     assert!(stamp.matched);
     assert_eq!(stamp.class_id, Some("write"));
     assert!(pretool_stamp("").is_none());
-    assert!(!pretool_stamp("read_file").unwrap().matched);
+    let read = pretool_stamp("read_file").unwrap();
+    assert!(read.matched);
+    assert_eq!(read.class_id, Some("read"));
     let catalog = tiny_catalog_json();
     assert!(catalog.contains("\"kind\":\"tiny\""));
     assert!(catalog.len() < 900);
@@ -768,11 +770,12 @@ fn permission_labels_key_absent_shell_and_write() {
         "write", "active", false, false, Some("allow"), 0.0, 0.0, 0.0, 0.0, ".env", "", None, "Write", "", None, None,
     ))
     .unwrap();
-    assert_eq!(write.mode, "shadow");
-    assert!(!write.blocked);
+    assert_eq!(write.mode, "active");
+    assert!(write.blocked);
     assert!(write.json.contains("\"codeDeny\":true"));
     assert!(write.json.contains("\"mapped\":\"stop\""));
-    assert!(write.json.contains("\"missingKey\":true"));
+    assert!(write.json.contains("\"reason\":\"secret_path\""));
+    assert!(write.json.contains("\"missingKey\":false"));
 
     let no_content = decide_permission(&permit(
         "shell", "active", true, false, Some("allow"), 0.9, 0.8, 0.1, 0.1, "", "", None, "Bash", "", None, None,

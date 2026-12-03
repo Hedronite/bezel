@@ -253,13 +253,30 @@ impl<'a> Parser<'a> {
                         _ => return Err(JsonError::InvalidEscape),
                     }
                 }
-                Some(b) if b.is_ascii() && b >= 0x20 => {
+                Some(b) if b.is_ascii() => {
+                    if b < 0x20 {
+                        return Err(JsonError::UnexpectedChar);
+                    }
                     out.push(b as char);
                 }
-                Some(_) => return Err(JsonError::UnexpectedChar),
+                Some(_) => {
+                    self.pos -= 1;
+                    out.push(self.parse_utf8_char()?);
+                }
                 None => return Err(JsonError::UnexpectedEof),
             }
         }
+    }
+
+    fn parse_utf8_char(&mut self) -> Result<char, JsonError> {
+        let start = self.pos;
+        let rest = std::str::from_utf8(&self.bytes[start..]).map_err(|_| JsonError::UnexpectedChar)?;
+        let ch = rest.chars().next().ok_or(JsonError::UnexpectedEof)?;
+        if (ch as u32) < 0x20 {
+            return Err(JsonError::UnexpectedChar);
+        }
+        self.pos += ch.len_utf8();
+        Ok(ch)
     }
 
     fn parse_u16_hex(&mut self) -> Result<u16, JsonError> {
@@ -362,6 +379,14 @@ mod tests {
         assert_eq!(
             parse_json(r#""\uD800""#).unwrap_err(),
             JsonError::InvalidUtf16
+        );
+    }
+
+    #[test]
+    fn allows_unescaped_utf8_in_strings() {
+        assert_eq!(
+            parse_json("\"café\"").unwrap(),
+            JsonValue::String("café".into())
         );
     }
 

@@ -329,12 +329,13 @@ mod tests {
             "probe intent".into(),
         ]);
         assert_eq!(code, 0, "{out}");
-        assert!(out.contains("\"blocked\":false"));
-        assert!(out.contains("\"choice\":\"unclassified\""));
+        assert!(out.contains("\"blocked\":true"));
+        assert!(out.contains("\"choice\":\"stop\""));
         assert!(out.contains("\"codeDeny\":true"));
         assert!(out.contains("\"mapped\":\"stop\""));
+        assert!(out.contains("\"reason\":\"secret_path\""));
         assert!(out.contains("\"policyId\":\"omapi-check-policy@1\""));
-        assert!(!out.contains("\"blocked\":true"));
+        assert!(out.contains("\"honor\":true"));
 
         let path = std::env::temp_dir().join(format!("jev-calls-{}.json", std::process::id()));
         std::fs::write(

@@ -17,7 +17,7 @@ any other tool from the repository. The gate runs on its own, outside
 `phantomq` is the optional shim for the `phantom` skill. Without it, put
 `nu phantom.nu` (by its path) in its place.
 
-## 1. What the change reaches (Rust and Go trees)
+## 1. What the change reaches (Rust, Go, and TypeScript trees)
 
 ```bash
 phantomq status                       # no index, or stale: run the next line
@@ -31,9 +31,9 @@ Read `data.changed`, `data.by_depth` (the callers), `data.tests`,
 is empty: before the first edit, use `phantomq impact NAME` on the symbol you
 are about to change.
 
-Phantom reads Rust and Go. Go names use `.` (`pkg.Func`, `Type.Method`),
-as the `phantom` skill says. For a TypeScript tree, skip this step, find
-callers with your usual search, and go to step 2.
+Phantom reads Rust, Go, and TypeScript. Go and TypeScript names use `.`
+(`pkg.Func`, `Type.Method`, `file.ts::Type.method`, `@scope/pkg::Symbol`),
+as the `phantom` skill says.
 
 ## 2. Focused edit
 

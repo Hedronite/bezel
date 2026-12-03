@@ -108,9 +108,9 @@ The tree in `.agents/skills/` is the source. `scripts/sync-skills` writes regula
 | `lapis` | Vault search (`--mode bm25\|hybrid\|vector`), read (`--section`, `--max-bytes`), links, recent notes, status (`--brief`), and `reindex` of one note in the index | `nu lapis.nu`, over `lapis --json` |
 | `facet` | Request history, read-only | `nu facet.nu`, over `facet … --json` |
 | `geode` | Custody status, metadata only | `nu geode.nu`, over `geode --output json` |
-| `phantom` | Code graph on an indexed **Rust or Go** tree: where a name is defined, callers, impact, call paths, co-change | `nu phantom.nu`, over `phantom-fractal` on `PATH` or `$PHANTOM_FRACTAL_BIN` |
+| `phantom` | Code graph on an indexed **Rust, Go, or TypeScript** tree: where a name is defined, callers, impact, call paths, co-change | `nu phantom.nu`, over `phantom-fractal` on `PATH` or `$PHANTOM_FRACTAL_BIN` |
 | `sirius` | Bounded **Rust and Go** AST/LSP navigation, verification, and diff-scoped governance (sigs, explain, impact, check, test, trust, review, and related verbs) | `nu sirius.nu`, over `sirius` / `sirius-cli` with `--format json` (fail-closed JSON envelope); copied byte-for-byte from [VirtualMachinist/sirius](https://github.com/VirtualMachinist/sirius); no Phantom, POIRE, or TOPS coupling |
-| `tops-verify` | A recipe: what a change reaches on an indexed **Rust or Go** tree (`phantomq diff-impact`), a focused edit, then the TOPS gate (`cargo-tops`, `gotops`, `webtops`) | `SKILL.md` only; each step is its own call |
+| `tops-verify` | A recipe: what a change reaches on an indexed **Rust, Go, or TypeScript** tree (`phantomq diff-impact`), a focused edit, then the TOPS gate (`cargo-tops`, `gotops`, `webtops`) | `SKILL.md` only; each step is its own call |
 | `goal-pack` | A multi-role goal pack (hub, REVIEW, SPEC, CHECKLIST, RUBRIC, GOAL, schemas, briefs) from one Nickel intent, judged by contracts before any write | `nu materialize.nu`, over `nickel export`; `law.ncl` holds the contracts |
 | `check` | Shadow diff check | `jev-router --check` |
 | `bootstrap` | Placeholder so the input is a valid skills directory | none |

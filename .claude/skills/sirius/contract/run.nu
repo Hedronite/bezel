@@ -8,7 +8,7 @@ def skill-dir [] {
 }
 def skill [] { (skill-dir) | path join "sirius.nu" }
 def stub [] { (skill-dir) | path join "fixtures" "stub-sirius.sh" | path expand }
-def trace-path [] { ($env.TMPDIR? | default "/tmp") | path join $"sirius-skill-trace-($nu.pid).json" }
+def trace-path [] { ($env.TMPDIR? | default "/tmp") | path join $"sirius-skill-trace-($nu.pid)" }
 
 def run-skill [args: list<string>] {
   let skill_path = (skill)
@@ -24,10 +24,18 @@ def judge [name: string, cond: bool, detail: string = ""] {
 def trace-argv [path: string] {
   if not ($path | path exists) { return [] }
   try {
-  let out = (^python3 -c "import json,sys; d=json.load(open(sys.argv[1])); print(json.dumps(d.get('argv',[])))" $path | str trim)
-  if $out == "" { return [] }
-  $out | from json
+    mut argv = []
+    for line in (open $path | lines) {
+      if ($line | str starts-with "arg:") {
+        $argv = ($argv | append ($line | str substring 4..))
+      }
+    }
+    $argv
   } catch { [] }
+}
+
+def cleanup-trace [path: string] {
+  if ($path | path exists) { try { rm $path } catch { } }
 }
 
 def print-results [results: list] {
@@ -40,8 +48,10 @@ def print-results [results: list] {
   if $failed > 0 { exit 1 }
 }
 
+let trace = (trace-path)
 mut results = []
 
+try {
 $env.SIRIUS_BIN = "/no/such/sirius-binary"
 let r = (run-skill ["doctor"])
 $results = ($results | append (judge "missing_binary" (
@@ -50,7 +60,6 @@ $results = ($results | append (judge "missing_binary" (
   and ($r.doc | get -o ok | default true) == false
 ) ""))
 
-let trace = (trace-path)
 $env.SIRIUS_BIN = (stub)
 $env.SIRIUS_STUB_TRACE = $trace
 $env.SIRIUS_STUB_CASE = "ok"
@@ -58,11 +67,48 @@ let r = (run-skill ["sigs"])
 $results = ($results | append (judge "sigs_ok" (($r.doc | get -o ok | default false) == true) ""))
 let argv = (trace-argv $trace)
 $results = ($results | append (judge "sigs_budget_default" ($argv | any {|a| $a == "--budget=1500" }) ($argv | to json)))
+$results = ($results | append (judge "sigs_compact_default" ($argv | any {|a| $a == "--compact" }) ($argv | to json)))
 $results = ($results | append (judge "never_json" (not ($argv | any {|a| $a == "--json" }))))
 $results = ($results | append (judge "format_flag" ($argv | any {|a| $a == "--format" }) ""))
 let _ = (run-skill ["sigs" "--budget" "900"])
 let argv2 = (trace-argv $trace)
 $results = ($results | append (judge "sigs_budget_override" ($argv2 | any {|a| $a == "--budget=900" }) ($argv2 | to json)))
+
+let _ = (run-skill ["sigs" "--full"])
+let argv_full = (trace-argv $trace)
+$results = ($results | append (judge "sigs_full_no_compact" (not ($argv_full | any {|a| $a == "--compact" })) ($argv_full | to json)))
+
+let r_bud = (run-skill ["sigs" "--budget" "abc"])
+$results = ($results | append (judge "budget_abc_no_crash" (
+  $r_bud.doc != null
+  and (($r_bud.doc | describe) | str starts-with "record")
+  and (not ($r_bud.stdout | str contains "Error:"))
+  and (not ($r_bud.stderr | str contains "into int"))
+) ($r_bud.stdout | str substring 0..<200)))
+$env.SIRIUS_STUB_CASE = "invalid_budget"
+let r_bud2 = (run-skill ["sigs" "--budget" "abc"])
+$results = ($results | append (judge "budget_abc_forwarded" (
+  (trace-argv $trace) | any {|a| $a == "--budget=abc" }
+) ""))
+
+let r_unk = (run-skill ["sigs" "--bdget" "1"])
+$results = ($results | append (judge "unknown_flag" (
+  ($r_unk.doc | get -o code | default "") == "usage"
+  and $r_unk.exit == 2
+  and ($r_unk.doc | get -o ok | default true) == false
+) ($r_unk.doc | to json)))
+
+let r_pos = (run-skill ["explain" "foo" "bar"])
+$results = ($results | append (judge "extra_positional" (
+  ($r_pos.doc | get -o code | default "") == "usage"
+  and $r_pos.exit == 2
+) ($r_pos.doc | to json)))
+
+let r_miss = (run-skill ["sigs" "--repo"])
+$results = ($results | append (judge "missing_flag_value" (
+  ($r_miss.doc | get -o code | default "") == "usage"
+  and $r_miss.exit == 2
+) ($r_miss.doc | to json)))
 
 for item in [
   { name: "workspace_unresolved_stderr", case: "workspace_unresolved_stderr", want: "workspace_unresolved" }
@@ -81,6 +127,13 @@ for item in [
     and $r.exit != 0
   ) ($r.doc | to json)))
 }
+
+$env.SIRIUS_STUB_CASE = "ok_query_workspace_unresolved"
+let r_wq = (run-skill ["explain" "workspace_unresolved"])
+$results = ($results | append (judge "ok_query_workspace_unresolved" (
+  ($r_wq.doc | get -o ok | default false) == true
+  and ($r_wq.doc | get -o code | default "") == "ok"
+) ($r_wq.doc | to json)))
 
 $env.SIRIUS_STUB_CASE = "ok"
 let _ = (run-skill ["lookup" "Foo::bar"])
@@ -198,3 +251,9 @@ $results = ($results | append (judge "trust_base_not_scope" (
 ) ($argv_tr | to json)))
 
 print-results $results
+} catch {|err|
+  print $"contract run crashed: ($err)"
+  exit 1
+} finally {
+  cleanup-trace $trace
+}

@@ -6,13 +6,11 @@ TRACE="${SIRIUS_STUB_TRACE:-}"
 CASE="${SIRIUS_STUB_CASE:-ok}"
 
 if [ -n "$TRACE" ]; then
-  python3 - "$TRACE" "$CASE" "$@" <<'PY'
-import json, sys
-path, case = sys.argv[1], sys.argv[2]
-argv = sys.argv[3:]
-with open(path, "w", encoding="utf-8") as f:
-    json.dump({"argv": argv, "case": case}, f)
-PY
+  : >"$TRACE"
+  printf 'case:%s\n' "$CASE" >>"$TRACE"
+  for a in "$@"; do
+    printf 'arg:%s\n' "$a" >>"$TRACE"
+  done
 fi
 
 sub=""
@@ -39,7 +37,10 @@ case $CASE in
     emit '{"ok":false,"code":"workspace_unresolved","message":"no workspace workspace_unresolved"}' 1
     ;;
   workspace_unresolved_body)
-    emit '{"ok":true,"status":"ok","error":{"code":"workspace_unresolved","message":"unresolved"}}' 0
+    emit '{"ok":false,"code":"workspace_unresolved","message":"unresolved"}' 0
+    ;;
+  ok_query_workspace_unresolved)
+    emit '{"ok":true,"status":"ok","query":"explain workspace_unresolved","symbol":{"name":"workspace_unresolved","doc":"mentions workspace_unresolved in text"}}' 0
     ;;
   invocation_failed)
     emit '{"status":"invocation_failed","violations":[]}' 0
@@ -56,6 +57,9 @@ case $CASE in
   nonzero)
     printf '{"ok":false,"code":"sirius_error","message":"boom"}\n' >&2
     exit 2
+    ;;
+  invalid_budget)
+    emit '{"ok":false,"code":"invalid_budget","message":"bad budget"}' 2
     ;;
   doctor_ok)
     emit '{"ok":true,"status":"ready","tools":{"cargo":true}}' 0

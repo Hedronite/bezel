@@ -1,6 +1,6 @@
 #!/usr/bin/env nu
 # Deterministic Nushell skill for Sirius. Wraps the `sirius` CLI with `--format json`.
-# Binary: $env.SIRIUS_BIN, else `sirius-cli`, else `sirius` on PATH.
+# Binary: $env.SIRIUS_BIN, else `sirius` on PATH, else `sirius-cli`.
 # Envelope: { ok, command, exit_code, code, data, error, stderr }
 
 const FAIL_STATUSES = ["invocation_failed" "incomplete" "no_targets"]
@@ -8,7 +8,7 @@ const DEFAULT_SIGS_BUDGET = 1500
 
 const HELP = {
   commands: [
-    { verb: "sigs", usage: "sigs [scope] [--budget 1500] [--compact] [--lang L] [--include-tests]", tier: "Fast (AST)" }
+    { verb: "sigs", usage: "sigs [scope] [--budget 1500] [--full|--no-compact opt-out] [--lang L] [--include-tests]", tier: "Fast (AST); passes --compact by default" }
     { verb: "lookup", usage: "lookup <symbol> [--budget N] [--lang L] [--include-tests]", tier: "Fast (AST); maps to explain without --with-impact" }
     { verb: "explain", usage: "explain <symbol> [--budget N] [--lang L] [--include-tests] [--no-strict]", tier: "Semantic (LSP)" }
     { verb: "impact", usage: "impact <symbol> [--budget N] [--lang L] [--compact] [--no-strict]", tier: "Semantic (LSP)" }
@@ -23,7 +23,7 @@ const HELP = {
   ]
   globals: "--repo PATH (-> sirius --root), --session ID, --fresh, --scope PATH / -s (repeatable or comma-separated), check: --package PKG / -p (repeatable)"
   envelope: "{ ok, command, exit_code, code, data, error, stderr }"
-  fail_closed: "ok:false on missing binary, non-zero exit, workspace_unresolved, status in [invocation_failed, incomplete, no_targets], incomplete:true"
+  fail_closed: "ok:false on missing binary, non-zero exit, structured workspace_unresolved (never substring scan on ok JSON), status in [invocation_failed, incomplete, no_targets], incomplete:true; usage errors exit 2"
   note: "Always --format json; never --json"
 }
 
@@ -37,8 +37,8 @@ def sirius-bin-path [] {
     if ($over | path exists) { return $over }
     return ""
   }
-  if (which sirius-cli | is-not-empty) { return "sirius-cli" }
   if (which sirius | is-not-empty) { return "sirius" }
+  if (which sirius-cli | is-not-empty) { return "sirius-cli" }
   ""
 }
 
@@ -59,6 +59,18 @@ def finish [e: record] {
   exit ($e.exit_code? | default (if $e.ok { 0 } else { 1 }))
 }
 
+def usage-envelope [command: string, message: string] {
+  {
+    ok: false
+    command: $command
+    exit_code: 2
+    code: "usage"
+    data: null
+    error: $message
+    stderr: ""
+  }
+}
+
 def is-record [v: any] {
   ($v | describe) | str starts-with "record"
 }
@@ -75,11 +87,38 @@ def parse-doc [stdout: string, stderr: string] {
   parse-json-doc $stderr
 }
 
-def fail-code [exit_code: int, doc: any, stdout: string, stderr: string] {
-  let blob = ([$stdout $stderr] | str join " ")
-  if ($blob | str contains "workspace_unresolved") { return "workspace_unresolved" }
-  if $doc == null {
+def fail-code-from-doc [exit_code: int, doc: any] {
+  if not (is-record $doc) {
     if $exit_code != 0 { return "sirius_error" }
+    return ""
+  }
+  let top_code = ($doc | get --optional code | default "")
+  if $top_code == "workspace_unresolved" { return "workspace_unresolved" }
+  let top_ok = ($doc | get --optional ok)
+  if $top_ok == false and ($top_code | str length) > 0 { return $top_code }
+  let err = ($doc | get --optional error | default null)
+  if $err != null and (is-record $err) {
+    let c = ($err | get --optional code | default "")
+    if $c == "workspace_unresolved" { return "workspace_unresolved" }
+    if ($c | str length) > 0 and $top_ok == false { return $c }
+  }
+  let status = ($doc | get --optional status | default "")
+  if ($status | str length) > 0 and ($status in $FAIL_STATUSES) { return $status }
+  if ($doc | get --optional incomplete | default false) == true { return "incomplete" }
+  if $exit_code != 0 { return "sirius_error" }
+  ""
+}
+
+def fail-code [exit_code: int, doc: any, stdout: string, stderr: string] {
+  if $doc == null {
+    if $exit_code != 0 {
+      let stderr_doc = (parse-json-doc $stderr)
+      if $stderr_doc != null {
+        let from_err = (fail-code-from-doc $exit_code $stderr_doc)
+        if $from_err != "" { return $from_err }
+      }
+      return "sirius_error"
+    }
     return ""
   }
   if not (is-record $doc) {
@@ -94,7 +133,7 @@ def fail-code [exit_code: int, doc: any, stdout: string, stderr: string] {
   if $err != null and (is-record $err) {
     let c = ($err | get --optional code | default "")
     if $c == "workspace_unresolved" { return "workspace_unresolved" }
-    if ($c | str length) > 0 { return $c }
+    if ($c | str length) > 0 and $top_ok == false { return $c }
   }
   if $top_ok == false {
     let c = if $err != null and (is-record $err) { $err | get --optional code | default "sirius_error" } else { "sirius_error" }
@@ -125,7 +164,7 @@ def push-scope-tokens [scopes: list<string>, val: string] {
   $out
 }
 
-def parse-skill-argv [argv: list<string>] {
+def parse-skill-argv [argv: list<string>, command: string] {
   mut scopes = []
   mut packages = []
   mut out = []
@@ -134,17 +173,19 @@ def parse-skill-argv [argv: list<string>] {
     let tok = ($argv | get $i)
     if $tok == "--scope" or $tok == "-s" {
       $i = $i + 1
-      if $i < ($argv | length) {
-        $scopes = (push-scope-tokens $scopes ($argv | get $i))
-        $i = $i + 1
+      if $i >= ($argv | length) {
+        return { argv: [], scopes: [], packages: [], error: (usage-envelope $command "missing value for --scope") }
       }
+      $scopes = (push-scope-tokens $scopes ($argv | get $i))
+      $i = $i + 1
     } else if $tok == "--package" or $tok == "-p" {
       $i = $i + 1
-      if $i < ($argv | length) {
-        let val = (($argv | get $i) | str trim)
-        if $val != "" { $packages = ($packages | append $val) }
-        $i = $i + 1
+      if $i >= ($argv | length) {
+        return { argv: [], scopes: [], packages: [], error: (usage-envelope $command "missing value for --package") }
       }
+      let val = (($argv | get $i) | str trim)
+      if $val != "" { $packages = ($packages | append $val) }
+      $i = $i + 1
     } else if ($tok | str starts-with "--scope=") or ($tok | str starts-with "-s=") {
       let val = ($tok | split row "=" | skip 1 | str join "=")
       $scopes = (push-scope-tokens $scopes $val)
@@ -158,7 +199,7 @@ def parse-skill-argv [argv: list<string>] {
       $i = $i + 1
     }
   }
-  { argv: $out, scopes: $scopes, packages: $packages }
+  { argv: $out, scopes: $scopes, packages: $packages, error: null }
 }
 
 def take-eq [tok: string, prefix: string] {
@@ -169,81 +210,130 @@ def take-eq [tok: string, prefix: string] {
   }
 }
 
-def parse-common-flags [argv: list<string>] {
+def is-known-switch [t: string] {
+  $t in [
+    "--fresh" "--compact" "--full" "--no-compact" "--include-tests" "--offline"
+    "--no-daemon" "--no-strict" "--package-only" "--affected" "--diff"
+    "--fail-on-hazards" "--fail-on-holes" "--strict-baseline" "--scan-vendor"
+  ]
+}
+
+def parse-common-flags [argv: list<string>, command: string] {
   mut repo = ""
   mut session = ""
   mut fresh = false
-  mut budget = -1
+  mut budget = ""
   mut lang = ""
   mut compact = false
+  mut full = false
+  mut no_compact = false
   mut include_tests = false
   mut offline = false
   mut since = ""
+  mut base = ""
   mut positionals = []
-  mut rest = []
+  mut diff = false
+  mut package_only = false
+  mut affected = false
+  mut fail_on_hazards = false
+  mut fail_on_holes = false
+  mut strict_baseline = false
+  mut scan_vendor = false
+  mut no_strict = false
+  mut no_daemon = false
   mut i = 0
   while $i < ($argv | length) {
     let t = ($argv | get $i)
     if $t == "--repo" {
       $i = $i + 1
-      if $i < ($argv | length) { $repo = ($argv | get $i) }
+      if $i >= ($argv | length) {
+        return { error: (usage-envelope $command "missing value for --repo") }
+      }
+      $repo = ($argv | get $i)
     } else if $t == "--session" {
       $i = $i + 1
-      if $i < ($argv | length) { $session = ($argv | get $i) }
+      if $i >= ($argv | length) {
+        return { error: (usage-envelope $command "missing value for --session") }
+      }
+      $session = ($argv | get $i)
     } else if $t == "--fresh" { $fresh = true
     } else if $t == "--budget" or $t == "-b" {
       $i = $i + 1
-      if $i < ($argv | length) { $budget = ($argv | get $i | into int) }
+      if $i >= ($argv | length) {
+        return { error: (usage-envelope $command "missing value for --budget") }
+      }
+      $budget = (($argv | get $i) | into string)
     } else if $t == "--lang" {
       $i = $i + 1
-      if $i < ($argv | length) { $lang = ($argv | get $i) }
+      if $i >= ($argv | length) {
+        return { error: (usage-envelope $command "missing value for --lang") }
+      }
+      $lang = ($argv | get $i)
     } else if $t == "--compact" { $compact = true
+    } else if $t == "--full" or $t == "--no-compact" { $full = true; $no_compact = true
     } else if $t == "--include-tests" { $include_tests = true
     } else if $t == "--offline" { $offline = true
+    } else if $t == "--no-daemon" { $no_daemon = true
+    } else if $t == "--no-strict" { $no_strict = true
     } else if $t == "--since" {
       $i = $i + 1
-      if $i < ($argv | length) { $since = ($argv | get $i) }
+      if $i >= ($argv | length) {
+        return { error: (usage-envelope $command "missing value for --since") }
+      }
+      $since = ($argv | get $i)
     } else if $t == "--base" {
       $i = $i + 1
-      if $i < ($argv | length) {
-        $rest = ($rest | append ["--base" ($argv | get $i)])
-      } else {
-        $rest = ($rest | append "--base")
+      if $i >= ($argv | length) {
+        return { error: (usage-envelope $command "missing value for --base") }
       }
+      $base = ($argv | get $i)
+    } else if $t == "--diff" { $diff = true
+    } else if $t == "--package-only" { $package_only = true
+    } else if $t == "--affected" { $affected = true
+    } else if $t == "--fail-on-hazards" { $fail_on_hazards = true
+    } else if $t == "--fail-on-holes" { $fail_on_holes = true
+    } else if $t == "--strict-baseline" { $strict_baseline = true
+    } else if $t == "--scan-vendor" { $scan_vendor = true
     } else if (take-eq $t "--repo") != null { $repo = (take-eq $t "--repo")
     } else if (take-eq $t "--session") != null { $session = (take-eq $t "--session")
-    } else if (take-eq $t "--budget") != null { $budget = ((take-eq $t "--budget") | into int)
+    } else if (take-eq $t "--budget") != null { $budget = (take-eq $t "--budget")
     } else if (take-eq $t "--lang") != null { $lang = (take-eq $t "--lang")
     } else if (take-eq $t "--since") != null { $since = (take-eq $t "--since")
-    } else if (take-eq $t "--base") != null {
-      $rest = ($rest | append ["--base" (take-eq $t "--base")])
-    } else if ($t | str starts-with "--") or (($t | str starts-with "-") and ($t | str length) == 2) {
-      $rest = ($rest | append $t)
+    } else if (take-eq $t "--base") != null { $base = (take-eq $t "--base")
+    } else if ($t | str starts-with "--") {
+      return { error: (usage-envelope $command $"unknown flag: ($t)") }
+    } else if ($t | str starts-with "-") and ($t != "-b") {
+      return { error: (usage-envelope $command $"unknown flag: ($t)") }
     } else {
       $positionals = ($positionals | append $t)
     }
     $i = $i + 1
   }
-  { repo: $repo, session: $session, fresh: $fresh, budget: $budget, lang: $lang, compact: $compact, include_tests: $include_tests, offline: $offline, since: $since, positionals: $positionals, rest: $rest }
-}
-
-def rest-has [rest: list<string>, flag: string] { $rest | any {|x| $x == $flag } }
-
-def rest-opt [rest: list<string>, flag: string] {
-  mut i = 0
-  while $i < ($rest | length) {
-    let t = ($rest | get $i)
-    if $t == $flag {
-      $i = $i + 1
-      if $i < ($rest | length) { return (($rest | get $i) | str trim) }
-      return ""
-    }
-    if ($t | str starts-with $"($flag)=") {
-      return ($t | split row "=" | skip 1 | str join "=")
-    }
-    $i = $i + 1
+  {
+    error: null
+    repo: $repo
+    session: $session
+    fresh: $fresh
+    budget: $budget
+    lang: $lang
+    compact: $compact
+    full: $full
+    no_compact: $no_compact
+    include_tests: $include_tests
+    offline: $offline
+    since: $since
+    base: $base
+    positionals: $positionals
+    diff: $diff
+    package_only: $package_only
+    affected: $affected
+    fail_on_hazards: $fail_on_hazards
+    fail_on_holes: $fail_on_holes
+    strict_baseline: $strict_baseline
+    scan_vendor: $scan_vendor
+    no_strict: $no_strict
+    no_daemon: $no_daemon
   }
-  ""
 }
 
 def build-global-args [
@@ -270,8 +360,8 @@ def append-switch [args: list<string>, flag: string, on: bool] {
   if $on { $args | append $flag } else { $args }
 }
 
-def append-budget [args: list<string>, budget: int] {
-  if $budget > 0 { $args | append $"--budget=($budget | into string)" } else { $args }
+def append-budget [args: list<string>, budget: string] {
+  if ($budget | str trim) != "" { $args | append $"--budget=($budget)" } else { $args }
 }
 
 def run-sirius-exe [exe: string, cli_args: list<string>] {
@@ -329,158 +419,207 @@ def invoke-sirius [command: string, cli_args: list<string>] {
 }
 
 def do-sigs [argv: list<string>] {
-  let c = (parse-common-flags $argv)
+  let c = (parse-common-flags $argv "sigs")
+  if $c.error != null { finish $c.error; return }
+  if ($c.positionals | length) > 1 {
+    finish (usage-envelope "sigs" "unexpected extra positional argument(s)")
+    return
+  }
   let scope = ($c.positionals | get 0? | default "")
-  let budget = if $c.budget >= 0 { $c.budget } else { $DEFAULT_SIGS_BUDGET }
+  let budget = if ($c.budget | str trim) != "" { $c.budget } else { ($DEFAULT_SIGS_BUDGET | into string) }
+  let want_compact = if $c.full or $c.no_compact { false } else { true }
   mut args = (build-global-args --repo $c.repo --session $c.session --fresh $c.fresh)
   $args = ($args | append "sigs")
   if $scope != "" { $args = ($args | append $scope) }
-  $args = (append-budget $args (if $budget > 0 { $budget } else { $DEFAULT_SIGS_BUDGET }))
+  $args = (append-budget $args $budget)
   $args = (append-opt $args "--lang" $c.lang)
-  $args = (append-switch $args "--compact" $c.compact)
+  $args = (append-switch $args "--compact" (if $c.compact { true } else { $want_compact }))
   $args = (append-switch $args "--include-tests" $c.include_tests)
+  $args = (append-switch $args "--no-daemon" $c.no_daemon)
   finish (invoke-sirius "sigs" $args)
 }
 
 def do-lookup [argv: list<string>] {
-  let c = (parse-common-flags $argv)
+  let c = (parse-common-flags $argv "lookup")
+  if $c.error != null { finish $c.error; return }
   let symbol = ($c.positionals | get 0? | default "")
-  let budget = if $c.budget >= 0 { $c.budget } else { 0 }
   if $symbol == "" {
-    finish { ok: false, command: "lookup", exit_code: 1, code: "usage", data: null, error: "lookup requires a symbol", stderr: "" }
+    finish (usage-envelope "lookup" "lookup requires a symbol")
+    return
+  }
+  if ($c.positionals | length) > 1 {
+    finish (usage-envelope "lookup" "unexpected extra positional argument(s)")
     return
   }
   mut args = (build-global-args --repo $c.repo --session $c.session --fresh $c.fresh)
   $args = ($args | append ["explain" $symbol])
-  $args = (append-budget $args $budget)
+  $args = (append-budget $args $c.budget)
   $args = (append-opt $args "--lang" $c.lang)
   $args = (append-switch $args "--include-tests" $c.include_tests)
   finish (invoke-sirius "lookup" $args)
 }
 
 def do-explain [argv: list<string>] {
-  let c = (parse-common-flags $argv)
+  let c = (parse-common-flags $argv "explain")
+  if $c.error != null { finish $c.error; return }
   let symbol = ($c.positionals | get 0? | default "")
-  let budget = if $c.budget >= 0 { $c.budget } else { 0 }
-  let skip_strict = (rest-has $c.rest "--no-strict")
   if $symbol == "" {
-    finish { ok: false, command: "explain", exit_code: 1, code: "usage", data: null, error: "explain requires a symbol", stderr: "" }
+    finish (usage-envelope "explain" "explain requires a symbol")
+    return
+  }
+  if ($c.positionals | length) > 1 {
+    finish (usage-envelope "explain" "unexpected extra positional argument(s)")
     return
   }
   mut args = (build-global-args --repo $c.repo --session $c.session --fresh $c.fresh)
   $args = ($args | append ["explain" $symbol "--with-impact"])
-  if not $skip_strict { $args = ($args | append "--strict-provenance") }
-  $args = (append-budget $args $budget)
+  if not $c.no_strict { $args = ($args | append "--strict-provenance") }
+  $args = (append-budget $args $c.budget)
   $args = (append-opt $args "--lang" $c.lang)
   $args = (append-switch $args "--include-tests" $c.include_tests)
   finish (invoke-sirius "explain" $args)
 }
 
 def do-impact [argv: list<string>] {
-  let c = (parse-common-flags $argv)
+  let c = (parse-common-flags $argv "impact")
+  if $c.error != null { finish $c.error; return }
   let symbol = ($c.positionals | get 0? | default "")
-  let budget = if $c.budget >= 0 { $c.budget } else { 0 }
-  let skip_strict = (rest-has $c.rest "--no-strict")
   if $symbol == "" {
-    finish { ok: false, command: "impact", exit_code: 1, code: "usage", data: null, error: "impact requires a symbol", stderr: "" }
+    finish (usage-envelope "impact" "impact requires a symbol")
+    return
+  }
+  if ($c.positionals | length) > 1 {
+    finish (usage-envelope "impact" "unexpected extra positional argument(s)")
     return
   }
   mut args = (build-global-args --repo $c.repo --session $c.session --fresh $c.fresh)
   $args = ($args | append ["impact" $symbol])
-  if not $skip_strict { $args = ($args | append "--strict-provenance") }
-  $args = (append-budget $args $budget)
+  if not $c.no_strict { $args = ($args | append "--strict-provenance") }
+  $args = (append-budget $args $c.budget)
   $args = (append-opt $args "--lang" $c.lang)
   $args = (append-switch $args "--compact" $c.compact)
   finish (invoke-sirius "impact" $args)
 }
 
 def do-check [argv: list<string>] {
-  let c = (parse-common-flags $argv)
+  let c = (parse-common-flags $argv "check")
+  if $c.error != null { finish $c.error; return }
+  if ($c.positionals | length) > 0 {
+    finish (usage-envelope "check" "unexpected extra positional argument(s)")
+    return
+  }
   mut args = (build-global-args --repo $c.repo --session $c.session --fresh $c.fresh)
   $args = ($args | append "check")
   $args = (append-opt $args "--since" $c.since)
-  $args = (append-switch $args "--package-only" (rest-has $c.rest "--package-only"))
+  $args = (append-switch $args "--package-only" $c.package_only)
   $args = ($args | append (skill-parsed-packages | each {|pkg|
     if ($pkg | str trim) != "" { $"--package=($pkg)" }
   } | where $it != null))
   $args = (append-switch $args "--offline" $c.offline)
-  $args = (append-budget $args (if $c.budget >= 0 { $c.budget } else { 0 }))
+  $args = (append-budget $args $c.budget)
   $args = (append-opt $args "--lang" $c.lang)
   finish (invoke-sirius "check" $args)
 }
 
 def do-test [argv: list<string>] {
-  let c = (parse-common-flags $argv)
+  let c = (parse-common-flags $argv "test")
+  if $c.error != null { finish $c.error; return }
+  if ($c.positionals | length) > 0 {
+    finish (usage-envelope "test" "unexpected extra positional argument(s)")
+    return
+  }
   mut args = (build-global-args --repo $c.repo --session $c.session --fresh $c.fresh)
   $args = ($args | append "test")
-  $args = (append-switch $args "--affected" (rest-has $c.rest "--affected"))
+  $args = (append-switch $args "--affected" $c.affected)
   $args = (append-opt $args "--since" $c.since)
   $args = (append-switch $args "--offline" $c.offline)
-  $args = (append-budget $args (if $c.budget >= 0 { $c.budget } else { 0 }))
+  $args = (append-budget $args $c.budget)
   $args = (append-opt $args "--lang" $c.lang)
   finish (invoke-sirius "test" $args)
 }
 
 def do-trust [argv: list<string>] {
-  let c = (parse-common-flags $argv)
+  let c = (parse-common-flags $argv "trust")
+  if $c.error != null { finish $c.error; return }
+  if ($c.positionals | length) > 1 {
+    finish (usage-envelope "trust" "unexpected extra positional argument(s)")
+    return
+  }
   let scope = ($c.positionals | get 0? | default "")
-  let budget = if $c.budget >= 0 { $c.budget } else { 0 }
   mut args = (build-global-args --repo $c.repo --session $c.session --fresh $c.fresh)
   $args = ($args | append "trust")
   if $scope != "" { $args = ($args | append $scope) }
-  $args = (append-switch $args "--diff" (rest-has $c.rest "--diff"))
-  $args = (append-opt $args "--base" (rest-opt $c.rest "--base"))
-  $args = (append-switch $args "--fail-on-hazards" (rest-has $c.rest "--fail-on-hazards"))
+  $args = (append-switch $args "--diff" $c.diff)
+  $args = (append-opt $args "--base" $c.base)
+  $args = (append-switch $args "--fail-on-hazards" $c.fail_on_hazards)
   $args = (append-switch $args "--include-tests" $c.include_tests)
-  $args = (append-switch $args "--scan-vendor" (rest-has $c.rest "--scan-vendor"))
-  $args = (append-budget $args $budget)
+  $args = (append-switch $args "--scan-vendor" $c.scan_vendor)
+  $args = (append-budget $args $c.budget)
   $args = (append-opt $args "--lang" $c.lang)
   finish (invoke-sirius "trust" $args)
 }
 
 def do-review [argv: list<string>] {
-  let c = (parse-common-flags $argv)
+  let c = (parse-common-flags $argv "review")
+  if $c.error != null { finish $c.error; return }
+  if ($c.positionals | length) > 0 {
+    finish (usage-envelope "review" "unexpected extra positional argument(s)")
+    return
+  }
   mut args = (build-global-args --repo $c.repo --session $c.session --fresh $c.fresh)
   $args = ($args | append "review")
-  $args = (append-opt $args "--base" (rest-opt $c.rest "--base"))
-  $args = (append-switch $args "--fail-on-hazards" (rest-has $c.rest "--fail-on-hazards"))
-  $args = (append-switch $args "--fail-on-holes" (rest-has $c.rest "--fail-on-holes"))
-  $args = (append-switch $args "--strict-baseline" (rest-has $c.rest "--strict-baseline"))
+  $args = (append-opt $args "--base" $c.base)
+  $args = (append-switch $args "--fail-on-hazards" $c.fail_on_hazards)
+  $args = (append-switch $args "--fail-on-holes" $c.fail_on_holes)
+  $args = (append-switch $args "--strict-baseline" $c.strict_baseline)
   $args = (append-switch $args "--include-tests" $c.include_tests)
-  $args = (append-switch $args "--scan-vendor" (rest-has $c.rest "--scan-vendor"))
+  $args = (append-switch $args "--scan-vendor" $c.scan_vendor)
   $args = (append-switch $args "--offline" $c.offline)
   $args = (append-opt $args "--lang" $c.lang)
   finish (invoke-sirius "review" $args)
 }
 
 def do-holes [argv: list<string>] {
-  let c = (parse-common-flags $argv)
+  let c = (parse-common-flags $argv "holes")
+  if $c.error != null { finish $c.error; return }
+  if ($c.positionals | length) > 1 {
+    finish (usage-envelope "holes" "unexpected extra positional argument(s)")
+    return
+  }
   let scope = ($c.positionals | get 0? | default "")
-  let budget = if $c.budget >= 0 { $c.budget } else { 0 }
   mut args = (build-global-args --repo $c.repo --session $c.session --fresh $c.fresh)
   $args = ($args | append "holes")
   if $scope != "" { $args = ($args | append $scope) }
   $args = (append-switch $args "--include-tests" $c.include_tests)
-  $args = (append-budget $args $budget)
+  $args = (append-budget $args $c.budget)
   $args = (append-opt $args "--lang" $c.lang)
   finish (invoke-sirius "holes" $args)
 }
 
 def do-profile [argv: list<string>] {
-  let c = (parse-common-flags $argv)
+  let c = (parse-common-flags $argv "profile")
+  if $c.error != null { finish $c.error; return }
+  if ($c.positionals | length) > 1 {
+    finish (usage-envelope "profile" "unexpected extra positional argument(s)")
+    return
+  }
   let action = ($c.positionals | get 0? | default "")
-  let budget = if $c.budget >= 0 { $c.budget } else { 0 }
   let act = if $action == "" { "check" } else { $action }
   mut args = (build-global-args --repo $c.repo --session $c.session --fresh $c.fresh)
   $args = ($args | append ["profile" $act])
   $args = (append-switch $args "--offline" $c.offline)
-  $args = (append-budget $args $budget)
+  $args = (append-budget $args $c.budget)
   $args = (append-opt $args "--lang" $c.lang)
   finish (invoke-sirius "profile" $args)
 }
 
 def do-doctor [argv: list<string>] {
-  let c = (parse-common-flags $argv)
+  let c = (parse-common-flags $argv "doctor")
+  if $c.error != null { finish $c.error; return }
+  if ($c.positionals | length) > 0 {
+    finish (usage-envelope "doctor" "unexpected extra positional argument(s)")
+    return
+  }
   let repo = $c.repo
   let exe = (sirius-bin-path)
   let nu_ok = (which nu | is-not-empty)
@@ -514,7 +653,11 @@ def do-help [] {
 
 def --wrapped main [...args: string] {
   let cmd = ($args | first | default "help")
-  let parsed = (parse-skill-argv ($args | skip 1))
+  let parsed = (parse-skill-argv ($args | skip 1) $cmd)
+  if $parsed.error != null {
+    finish $parsed.error
+    return
+  }
   $env.SIRIUS_SKILL_SCOPES = ($parsed.scopes | to json)
   $env.SIRIUS_SKILL_PACKAGES = ($parsed.packages | to json)
   let argv = $parsed.argv
@@ -532,15 +675,7 @@ def --wrapped main [...args: string] {
     "profile" => { do-profile $argv }
     "doctor" => { do-doctor $argv }
     _ => {
-      finish {
-        ok: false
-        command: $cmd
-        exit_code: 1
-        code: "usage"
-        data: null
-        error: $"unknown sirius.nu command: ($cmd)"
-        stderr: ""
-      }
+      finish (usage-envelope $cmd $"unknown sirius.nu command: ($cmd)")
     }
   }
 }

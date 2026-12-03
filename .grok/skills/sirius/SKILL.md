@@ -27,23 +27,30 @@ One JSON line per call:
 **Fail closed** (`ok: false`, explicit `code`, non-zero `exit_code`) when:
 
 - binary missing → `binary_not_found`
-- subprocess failure → `workspace_unresolved` if output mentions it, else `sirius_error`
-- parsed body has `error.code == "workspace_unresolved"`, `status` in
-  `invocation_failed` / `incomplete` / `no_targets`, or `incomplete: true`
+- skill usage errors (unknown flags, extra positionals, missing flag values) → `usage` (`exit_code` 2)
+- structured Sirius JSON: top-level `code == "workspace_unresolved"`, or
+  `error.code == "workspace_unresolved"` when `ok` is false; `status` in
+  `invocation_failed` / `incomplete` / `no_targets`; or `incomplete: true`
+- non-zero subprocess exit without a successful parse → `sirius_error` (stderr JSON
+  only when stdout did not parse)
+
+The skill does **not** substring-scan combined stdout/stderr for
+`workspace_unresolved` (symbols or snippets containing that word stay `ok: true`
+when Sirius returns success).
 
 Always forwards `--format json` to Sirius. **Never** pass `--json`.
 
 ## Binary resolution
 
 1. `$env.SIRIUS_BIN` (must exist if set)
-2. `sirius-cli` on `PATH`
-3. `sirius` on `PATH`
+2. `sirius` on `PATH` (`cargo install sirius-cli` installs the binary as `sirius`)
+3. `sirius-cli` on `PATH` (fallback name)
 
 ## Tiers and verbs (12)
 
 | Verb | Tier | Notes |
 | --- | --- | --- |
-| `sigs` | Fast (AST) | Default `--budget 1500`; optional scope positional |
+| `sigs` | Fast (AST) | Default `--budget 1500` and `--compact` (~4× token savings); `--full` / `--no-compact` omits `--compact`; optional scope positional |
 | `lookup` | Fast (AST) | Maps to `explain` without `--with-impact` |
 | `explain` | Semantic (LSP) | `--with-impact`; `--strict-provenance` unless `--no-strict` |
 | `impact` | Semantic (LSP) | `--strict-provenance` unless `--no-strict`; `--compact` |
@@ -60,8 +67,9 @@ Always forwards `--format json` to Sirius. **Never** pass `--json`.
 
 Shell-style flags (no Nushell list literals):
 
-- **Global:** `--repo`, `--session`, `--fresh`, repeatable `--scope` / `-s`
-  (comma-separated allowed)
+- **Global:** `--repo`, `--session`, `--fresh`, `--no-daemon`, repeatable `--scope` / `-s`
+  (comma-separated allowed). Unknown flags and unexpected extra positionals are rejected.
+- **sigs:** `--budget`, `--lang`, `--include-tests`, `--full` / `--no-compact` (verbose sigs)
 - **check:** `--package PKG` / `-p` (repeatable), `--since`, `--package-only`,
   `--offline`, `--budget`, `--lang`
 - **test:** `--affected`, `--since`, `--offline`

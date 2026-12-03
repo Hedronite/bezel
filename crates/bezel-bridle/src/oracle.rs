@@ -321,6 +321,7 @@ fn write_hook_forwards_a_clipped_redacted_edit() {
         &HookEvent {
             tool_name: "search_replace".into(),
             command: String::new(),
+        path: String::new(),
         },
         &modes_from_env(&[("JEV_MODE", "shadow")]),
         Some(&GateVerdict::simple("shadow", "continue", "auto", false)),

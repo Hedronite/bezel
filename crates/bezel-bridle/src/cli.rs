@@ -414,6 +414,7 @@ fn hook_cli(stdin: &str) -> (i32, String) {
     let event = crate::harness::parse_hook_event(stdin).unwrap_or(crate::harness::HookEvent {
         tool_name: String::new(),
         command: String::new(),
+        path: String::new(),
     });
     let matched = !event.tool_name.is_empty()
         && crate::policy::pretool_stamp(&event.tool_name).is_some_and(|stamp| stamp.matched);

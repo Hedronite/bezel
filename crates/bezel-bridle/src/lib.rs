@@ -25,8 +25,8 @@ pub use calls::{
 };
 pub use catalog::{build_gate_state, schema_dump_json, tiny_catalog_json, GateInput};
 pub use check::{
-    check_envelope, deterministic_flags, file_kind, offline_check_json, parse_unified_diff, run_offline_check,
-    write_flags, CheckReport, Hunk, OfflineCheck,
+    check_envelope, deterministic_flags, file_kind, is_secret_path, normalize_path, offline_check_json,
+    parse_unified_diff, run_offline_check, write_flags, CheckReport, Hunk, OfflineCheck,
 };
 pub use cli::{fixture_client, live_transport_argv, run as cli_run, LIVE_COMMAND, LIVE_ON};
 pub use facts::{
@@ -329,12 +329,13 @@ mod tests {
         ))
         .unwrap();
         assert_permission("write-missing-key-deny.json", &denied);
-        assert_eq!(denied.mode, "shadow");
+        assert_eq!(denied.mode, "active");
+        assert!(denied.honor);
         assert!(denied.json.contains("\"codeDeny\":true"));
         assert!(denied.json.contains("\"mapped\":\"stop\""));
         assert!(denied.json.contains("\"reason\":\"secret_path\""));
-        assert_eq!(denied.choice, "unclassified");
-        assert!(!denied.blocked);
+        assert_eq!(denied.choice, "stop");
+        assert!(denied.blocked);
 
         let mcp = decide_permission(&permission_input(
             "mcp", "active", false, false, None, 0.0, 0.0, 0.0, 0.0, ""
@@ -995,11 +996,24 @@ mod tests {
         assert_eq!(not_bypass.decision, "deny");
         assert_hook(&not_bypass);
 
+        let law_read = decide_hook(
+            &HookEvent {
+                command: String::new(),
+                path: "README.md".to_string(),
+                tool_name: "read_file".to_string(),
+            },
+            &modes_from_env(&[("JEV_MODE", "active")]),
+            Some(&GateVerdict::simple("active", "continue", "auto", false)),
+        );
+        assert_eq!(law_read.decision, "defer");
+        assert!(law_read.reason.starts_with("jev choice=continue gate=auto policy="));
+        assert_hook(&law_read);
+
         let unmapped = decide_hook(
             &HookEvent {
                 command: String::new(),
-        path: String::new(),
-                tool_name: "read_file".to_string(),
+                path: String::new(),
+                tool_name: "use_tool".to_string(),
             },
             &modes_from_env(&[("JEV_MODE", "active")]),
             Some(&GateVerdict::simple("active", "continue", "auto", false)),
@@ -1077,7 +1091,7 @@ mod tests {
         assert!(mcp.contains("\"decision\":\"defer\""));
         assert!(mcp.contains("\"required\":[\"server\",\"tool\"]"));
 
-        for name in ["read_file", "use_tool"] {
+        for name in ["use_tool"] {
             let (code, denied) = cli_run(&[arg("--schema"), arg(name)]);
             assert_eq!(code, 2);
             assert!(denied.contains("\"decision\":\"deny\""));

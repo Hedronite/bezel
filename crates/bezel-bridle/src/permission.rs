@@ -132,20 +132,30 @@ pub fn decide_permission(input: &PermissionInput<'_>) -> Option<PermissionVerdic
     let flags = write_flag_list(input);
     let deny = deny_flag(surface.id, &flags);
     if !input.has_key {
-        return Some(if let Some(flag) = deny {
-            pack(
+        if let Some(flag) = deny {
+            let law_active = input.requested_mode.eq_ignore_ascii_case("active");
+            let honor_mode = if law_active { "active" } else { "shadow" };
+            return Some(pack(
                 surface,
-                mode,
+                honor_mode,
                 Some("stop"),
                 Some("deny"),
                 input.label,
                 flag,
                 true,
-                true,
-            )
-        } else {
-            pack(surface, mode, None, None, input.label, "missing_key", false, true)
-        });
+                !law_active,
+            ));
+        }
+        return Some(pack(
+            surface,
+            "shadow",
+            None,
+            None,
+            input.label,
+            "missing_key",
+            false,
+            true,
+        ));
     }
     if surface.id == "shell" {
         return Some(shell_from_label(surface, mode, input));

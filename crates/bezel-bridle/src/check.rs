@@ -108,21 +108,63 @@ fn git_b_path(line: &str) -> Option<String> {
     Some(rest[idx + 3..].to_string())
 }
 
+/// Collapse `.`, `..`, slashes, and backslashes. Empty input stays empty.
+pub fn normalize_path(path: &str) -> String {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let mut parts: Vec<&str> = Vec::new();
+    let slash = trimmed.replace('\\', "/");
+    for component in slash.split('/') {
+        match component {
+            "" | "." => {}
+            ".." => {
+                parts.pop();
+            }
+            other => parts.push(other),
+        }
+    }
+    let mut out = parts.join("/");
+    while out.ends_with('/') && out.len() > 1 {
+        out.pop();
+    }
+    out
+}
+
+/// Secret path law. Compares normalized paths case-insensitively where noted.
+pub fn is_secret_path(path: &str) -> bool {
+    let norm = normalize_path(path);
+    if norm.is_empty() {
+        return false;
+    }
+    let lower = norm.to_ascii_lowercase();
+    let base = norm.rsplit('/').next().unwrap_or(&norm);
+    let base_lower = base.to_ascii_lowercase();
+    if base == ".env" || base_lower.starts_with(".env.") {
+        return true;
+    }
+    if base_lower.ends_with(".pem") || base_lower.ends_with(".p12") || base_lower.ends_with(".key") {
+        return true;
+    }
+    if base_lower == "id_rsa" || base_lower == "id_ed25519" {
+        return true;
+    }
+    if lower.ends_with("/.aws/credentials") || lower == ".aws/credentials" {
+        return true;
+    }
+    if base_lower == "credentials" && lower.contains(".aws") {
+        return true;
+    }
+    base_lower == "credentials.json"
+}
+
 pub fn file_kind(path: &str) -> &'static str {
-    let name = path.rsplit('/').next().unwrap_or(path);
-    if name == ".env"
-        || name.starts_with(".env.")
-        || name == "id_rsa"
-        || name == "id_ed25519"
-        || name == "credentials"
-        || name == "credentials.json"
-        || name.ends_with(".pem")
-        || name.ends_with(".p12")
-        || name.ends_with(".key")
-    {
+    if is_secret_path(path) {
         return "secret";
     }
-    if is_test_path(path) {
+    let norm = normalize_path(path);
+    if is_test_path(&norm) {
         return "test";
     }
     "source"

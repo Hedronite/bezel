@@ -9,6 +9,8 @@ pub struct Modes {
     pub jev_mode: &'static str,
     pub bypass: bool,
     pub honors: bool,
+    pub has_key: bool,
+    pub law_honors: bool,
 }
 
 pub fn modes_from_env(pairs: &[(&str, &str)]) -> Modes {
@@ -20,10 +22,14 @@ pub fn modes_from_env(pairs: &[(&str, &str)]) -> Modes {
     } else {
         "shadow"
     };
+    let law_honors = jev_mode == "active"
+        || get("JEV_PERMISSION_MODE").eq_ignore_ascii_case("active");
     Modes {
         jev_mode,
         bypass: is_jev_bypass(get("JEV_BYPASS")),
         honors: jev_mode == "active" || active(get("JEV_PERMISSION_MODE")) || active(get("JEV_TYPED_CALL_MODE")),
+        has_key,
+        law_honors,
     }
 }
 
@@ -66,6 +72,40 @@ pub fn parse_hook_event(text: &str) -> Result<HookEvent, &'static str> {
     })
 }
 
+fn secret_path_deny(policy_id: &str) -> HookOut {
+    HookOut {
+        decision: "deny",
+        reason: format!("jev choice=stop gate=hold policy={policy_id} detail=secret_path"),
+        exit_code: 2,
+    }
+}
+
+fn law_defer(policy_id: &str) -> HookOut {
+    HookOut {
+        decision: "defer",
+        reason: format!("jev choice=continue gate=auto policy={policy_id}"),
+        exit_code: 0,
+    }
+}
+
+fn pretool_law_hook(event: &HookEvent, stamp: &crate::policy::Stamp, modes: &Modes) -> Option<HookOut> {
+    if !modes.law_honors || modes.has_key {
+        return None;
+    }
+    let class = stamp.class_id?;
+    let policy = stamp.policy_id?;
+    if class == "read" {
+        if crate::check::is_secret_path(&event.path) {
+            return Some(secret_path_deny(policy));
+        }
+        return Some(law_defer(policy));
+    }
+    if class == "write" && crate::check::is_secret_path(&event.path) {
+        return Some(secret_path_deny(policy));
+    }
+    None
+}
+
 fn uncertain(modes: &Modes) -> HookOut {
     if modes.honors {
         HookOut {
@@ -101,6 +141,11 @@ pub fn decide_hook(event: &HookEvent, modes: &Modes, verdict: Option<&GateVerdic
             reason: "unmatched".to_string(),
             exit_code: 0,
         };
+    }
+    if let Some(stamp) = stamp.as_ref() {
+        if let Some(law) = pretool_law_hook(event, stamp, modes) {
+            return law;
+        }
     }
     let Some(verdict) = verdict else {
         return uncertain(modes);
@@ -177,7 +222,7 @@ pub fn smoke_report() -> String {
         Some(crate::policy::GateVerdict::simple("active", "stop", "hold", true)),
     );
     let unmapped = hook_of(
-        "read_file",
+        "use_tool",
         &[("JEV_MODE", "active")],
         Some(crate::policy::GateVerdict::simple("active", "continue", "auto", false)),
     );
@@ -377,11 +422,16 @@ pub fn hook_command(stdin: &str, env: &[(&str, &str)]) -> (i32, String) {
     let first = decide_hook(&event, &modes, None);
     let matched = !event.tool_name.is_empty()
         && pretool_stamp(&event.tool_name).as_ref().is_some_and(|row| row.matched);
-    let has_key = env
-        .iter()
-        .any(|(key, value)| *key == "TYPESAFE_API_KEY" && !value.is_empty());
+    let has_key = modes.has_key;
     // Malformed stdin, an empty tool, bypass, and an unmatched tool never see the router.
     if !matched || modes.bypass || first.reason == "bypass" || first.reason == "unmatched" {
+        return (first.exit_code, hook_stdout(&first));
+    }
+    if modes.law_honors
+        && !has_key
+        && (first.reason.contains("detail=secret_path")
+            || first.reason.starts_with("jev choice=continue gate=auto policy="))
+    {
         return (first.exit_code, hook_stdout(&first));
     }
     let verdict = if !has_key && modes.jev_mode == "active" {

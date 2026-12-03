@@ -47,6 +47,7 @@ ids. They do not add a policyId. See [Permission catalogs](#permission-catalogs)
 | `subagent` | `omapi-loop-stop-policy@1` | `continue`, `stop`, `escalate` | `spawn_subagent`, `Task` |
 | `shell` | `omapi-loop-stop-policy@1` | `continue`, `stop`, `escalate` | `Bash`, `run_terminal_command`, `run_terminal_cmd` |
 | `write` | `omapi-check-policy@1` | `none`, `test_safety`, `task_mismatch`, `cannot_tell` (plus the concern noul) | `Write`, `Edit`, `MultiEdit`, `search_replace` |
+| `read` | `omapi-loop-stop-policy@1` | `continue`, `stop`, `escalate` | `Read`, `read_file`, `View`, `view_file` |
 | `mcp` | `omapi-route-workflow-policy@1` | `check`, `review`, `cannot_tell` | qualified `server__tool` (example `linear__save_issue`, `mcp__filesystem__read_file`) |
 
 Why those families:
@@ -55,7 +56,7 @@ Why those families:
 - Write is the diff the check gate judges. Empty findings are not approval.
 - MCP is a capability choice. Unavailable or uncertain stays `cannot_tell`.
 
-Read-class tools (`read_file`, `grep`, `list_dir`) are outside this map.
+`grep`, `list_dir`, and other read-like names not listed above remain outside this map.
 `use_tool` and `search_tool` are dispatchers, not MCP tool names. Grok's
 PreToolUse event uses the qualified name, so the matcher must not be `use_tool`.
 
@@ -77,7 +78,7 @@ hook tokens (`web_search`, `WebFetch`, `spawn_subagent`, `Task`) and adds shell,
 write, and MCP.
 
 ```pretool-matcher
-web_search|WebSearch|web_fetch|WebFetch|spawn_subagent|Task|Bash|run_terminal_command|run_terminal_cmd|Write|Edit|MultiEdit|search_replace|[A-Za-z0-9][A-Za-z0-9_.-]*__[A-Za-z0-9_.-]+
+web_search|WebSearch|web_fetch|WebFetch|spawn_subagent|Task|Bash|run_terminal_command|run_terminal_cmd|Write|Edit|MultiEdit|search_replace|Read|read_file|View|view_file|[A-Za-z0-9][A-Za-z0-9_.-]*__[A-Za-z0-9_.-]+
 ```
 
 One `PreToolUse` entry. Do not add a second hook group for the new classes.

@@ -124,14 +124,14 @@ fn key_absent_forces_shadow_even_when_active_was_requested() {
         "write", "active", false, Some("allow"), 0.0, 0.0, 0.0, 0.0, ".env", "", None, "", "", false,
     ))
     .unwrap();
-    assert_eq!(write.mode, "shadow");
-    assert!(!write.blocked);
-    assert!(!write.honor);
+    assert_eq!(write.mode, "active");
+    assert!(write.blocked);
+    assert!(write.honor);
     assert!(write.json.contains("\"codeDeny\":true"));
     assert!(write.json.contains("\"mapped\":\"stop\""));
     assert!(write.json.contains("\"reason\":\"secret_path\""));
     assert_eq!(write.policy_id, CHECK_POLICY_ID);
-    assert_eq!(write.choice, "unclassified");
+    assert_eq!(write.choice, "stop");
     assert_never_allow(&write, "write-missing-key");
     assert_eq!(write.json, permission_golden("write-missing-key-deny.json"));
 }

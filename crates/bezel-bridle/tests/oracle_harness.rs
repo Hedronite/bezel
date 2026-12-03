@@ -85,20 +85,22 @@ fn pretool_stamp_maps_classes_and_policy_ids() {
     assert_eq!(mcp.policy_id, Some(ROUTING_POLICY_ID));
 
     assert!(pretool_stamp("").is_none());
-    let unmatched = pretool_stamp("read_file").unwrap();
-    assert!(!unmatched.matched);
-    assert_eq!(unmatched.class_id, None);
+    let read = pretool_stamp("read_file").unwrap();
+    assert!(read.matched);
+    assert_eq!(read.class_id, Some("read"));
+    assert_eq!(read.policy_id, Some(LOOP_STOP_POLICY_ID));
 
     // match_pretool_class holds for every mapped token in the removed test.mjs.
     for name in [
         "web_search", "WebSearch", "web_fetch", "WebFetch",
         "spawn_subagent", "Task", "Bash", "run_terminal_command", "run_terminal_cmd",
         "Write", "Edit", "MultiEdit", "search_replace",
+        "Read", "read_file", "View", "view_file",
         "linear__save_issue", "mcp__filesystem__read_file",
     ] {
         assert!(match_pretool_class(name).is_some(), "{name}");
     }
-    for name in ["read_file", "grep", "use_tool", "search_tool", "todo_write"] {
+    for name in ["grep", "use_tool", "search_tool", "todo_write"] {
         assert_eq!(match_pretool_class(name), None, "{name}");
     }
     assert_eq!(match_pretool_class("web_search").map(|row| row.0), Some("web"));
@@ -173,12 +175,24 @@ fn decide_hook_bypass_unmatched_and_uncertain_paths() {
     );
     assert_eq!(not_bypass.decision, "deny");
 
-    // An unmatched tool defers without consulting the router.
-    let unmapped = decide_hook(
+    let law_read = decide_hook(
         &HookEvent {
             tool_name: "read_file".to_string(),
             command: String::new(),
-        path: String::new(),
+            path: "README.md".to_string(),
+        },
+        &modes_from_env(&[("JEV_MODE", "active")]),
+        Some(&GateVerdict::simple("active", "continue", "auto", false)),
+    );
+    assert_eq!(law_read.decision, "defer");
+    assert!(law_read.reason.starts_with("jev choice=continue gate=auto policy="));
+
+    // An unmatched tool defers without consulting the router.
+    let unmapped = decide_hook(
+        &HookEvent {
+            tool_name: "use_tool".to_string(),
+            command: String::new(),
+            path: String::new(),
         },
         &modes_from_env(&[("JEV_MODE", "active")]),
         Some(&GateVerdict::simple("active", "continue", "auto", false)),
@@ -281,6 +295,8 @@ fn modes_struct_is_opaque_and_event_is_typed() {
         jev_mode: "shadow",
         bypass: false,
         honors: false,
+        has_key: false,
+        law_honors: false,
     };
     assert_eq!(modes.jev_mode, "shadow");
     let event = parse_hook_event(r#"{"tool_name":"Write"}"#).unwrap();

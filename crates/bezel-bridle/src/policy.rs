@@ -10,7 +10,7 @@ pub const KIND_MIN_CONFIDENCE: f64 = 0.6;
 pub const KIND_MIN_PROBABILITY: f64 = 0.55;
 pub const MAX_HUNK_CHARS: usize = 4000;
 pub const MAX_DIGEST_CHARS: usize = 4000;
-pub const PRETOOL_MATCHER: &str = "web_search|WebSearch|web_fetch|WebFetch|spawn_subagent|Task|Bash|run_terminal_command|run_terminal_cmd|Write|Edit|MultiEdit|search_replace|[A-Za-z0-9][A-Za-z0-9_.-]*__[A-Za-z0-9_.-]+";
+pub const PRETOOL_MATCHER: &str = "web_search|WebSearch|web_fetch|WebFetch|spawn_subagent|Task|Bash|run_terminal_command|run_terminal_cmd|Write|Edit|MultiEdit|search_replace|Read|read_file|View|view_file|[A-Za-z0-9][A-Za-z0-9_.-]*__[A-Za-z0-9_.-]+";
 pub const AUTO_ALLOW: bool = false;
 
 pub const LOOP_STOP_MIN_CONFIDENCE: f64 = 0.6;
@@ -59,6 +59,10 @@ pub fn match_pretool_class(tool_name: &str) -> Option<(&'static str, &'static st
         ("Edit", "write", CHECK_POLICY_ID),
         ("MultiEdit", "write", CHECK_POLICY_ID),
         ("search_replace", "write", CHECK_POLICY_ID),
+        ("Read", "read", LOOP_STOP_POLICY_ID),
+        ("read_file", "read", LOOP_STOP_POLICY_ID),
+        ("View", "read", LOOP_STOP_POLICY_ID),
+        ("view_file", "read", LOOP_STOP_POLICY_ID),
     ];
     if let Some((_, class_id, policy_id)) = NAMED.iter().find(|(name, _, _)| *name == tool_name) {
         return Some((*class_id, *policy_id));

@@ -15,6 +15,7 @@ mod permission;
 mod policy;
 mod router;
 mod transport;
+mod verdict;
 
 #[cfg(test)]
 mod oracle;
@@ -34,6 +35,9 @@ pub use facts::{
     scrub_secret_text, secret_object_key, write_tool_wire, Capabilities, Edit, GatherOpts, WriteBody,
 };
 pub use judge::{matches_recorded, recorded_answer, CHECK_JUDGE, MAIN_GATE, SHADOW_WORKFLOW};
+pub use verdict::{
+    decide, BridleDecision, BridleVerdict, EffectKind, Findings, GateState, Judgment, Mode, Steer,
+};
 pub use json::{parse_json, JsonError, JsonValue, object_get_object, object_get_string};
 pub use harness::{
     decide_hook, harness_config, hook_command, hook_on_text, hook_stdout, modes_from_env, parse_hook_event,

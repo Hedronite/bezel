@@ -882,12 +882,15 @@ frozen_row("frozen-hidden-companion-name", "def other.match_9 : Nat := 0", "FROZ
 frozen_row("frozen-hidden-instance-companion-name", "def instReprLight.evil : Nat := 0", "FROZEN_EXTRA_DECL")
 frozen_row("frozen-hidden-theorem", "theorem zz : True := True.intro", "FROZEN_EXTRA_DECL")
 frozen_row("frozen-axiom", "axiom cheat : False", "FROZEN_AXIOM", "FROZEN_EXTRA_DECL")
-frozen_row("frozen-axiom-companion-name", "axiom other._sunfold : False", "FROZEN_AXIOM")
+frozen_row("frozen-axiom-companion-name", "axiom other._sunfold : False", "FROZEN_AXIOM", "FROZEN_EXTRA_DECL")
 frozen_row("frozen-opaque-companion-name", "opaque other._sunfold : Nat", "FROZEN_EXTRA_DECL")
 frozen_row("frozen-unsafe-companion-name", "unsafe def other._sunfold : Nat := 0", "FROZEN_EXTRA_DECL")
+# a name Lean generates for other types, written by hand for this one
+frozen_row("frozen-hidden-type-companion-name", "def Light.below : Nat := 0", "FROZEN_EXTRA_DECL")
+frozen_row("frozen-hidden-eliminator-name", "def Light.brecOn : Nat := 0", "FROZEN_EXTRA_DECL")
 frozen_row("frozen-instance", "instance : Inhabited Nat := ⟨1⟩", "FROZEN_ATTRIBUTE", "FROZEN_EXTRA_DECL")
 frozen_row("frozen-instance-companion-name", "@[instance] def other._sunfold : Inhabited Nat := ⟨1⟩",
-           "FROZEN_ATTRIBUTE")
+           "FROZEN_ATTRIBUTE", "FROZEN_EXTRA_DECL")
 frozen_row("frozen-seal", "seal other", "FROZEN_TOPLEVEL_REF")
 frozen_row("frozen-export", "export Light (Red)", "FROZEN_ATTRIBUTE", "FROZEN_TOPLEVEL_REF")
 frozen_row("frozen-attribute-command", "attribute [local simp] other", "FROZEN_TOPLEVEL_REF")
@@ -903,6 +906,8 @@ def extra_helper(c, name, text):
     set_data(c, helpers=c["data"]["helpers"] + [name])
 
 
+add("frozen-instance-on-helper", "tiny", ["FROZEN_ATTRIBUTE"],
+    lambda c: extra_helper(c, "zz", "@[instance] def zz : Inhabited Nat := ⟨1⟩"))
 add("frozen-attr-protected", "tiny", ["FROZEN_ATTRIBUTE"],
     lambda c: extra_helper(c, "zz", "protected def zz : Nat := 0"))
 add("frozen-attr-elab-as-elim", "tiny", ["FROZEN_ATTRIBUTE"], lambda c: extra_helper(c, "elim2", """@[elab_as_elim]
@@ -1294,13 +1299,14 @@ SWEEP = [
     mute("frozen imports", "FROZEN_IMPORTS", 's!"frozen imports {imp.module}"', "frozen-extra-import"),
     mute("frozen type present", "FROZEN_MISSING", 's!"type {t}"', "frozen-missing-type"),
     mute("frozen definition present", "FROZEN_MISSING", 's!"definition {n}"', "frozen-helper-is-a-type"),
+    # a backup: the reference index refuses a written axiom too
     off("frozen axiom declaration", J, '| .axiomInfo _ => refuse "FROZEN_AXIOM" s!"{n}"', "| .axiomInfo _ => pure ()",
-        "frozen-axiom-companion-name"),
-    off("frozen opaque", J, '| .opaqueInfo _ => refuse "FROZEN_EXTRA_DECL" s!"opaque {n}"', "| .opaqueInfo _ => pure ()",
-        "frozen-opaque-companion-name"),
-    mute("frozen unsafe", "FROZEN_EXTRA_DECL", 's!"unsafe or partial {n}"', "frozen-unsafe-companion-name"),
+        "frozen-axiom-companion-name", ["FROZEN_EXTRA_DECL"]),
+    mute("frozen written declarations", "FROZEN_EXTRA_DECL", 's!"{w} is written in the frozen module but not named"',
+         "frozen-hidden-type-companion-name"),
+    # a backup of the reference index, for a constant no source declaration made
     off("frozen declares only the data", J, 'unless isExplained env inModule d n do refuse "FROZEN_EXTRA_DECL" s!"{n}"',
-        "pure ()", "frozen-hidden-def"),
+        "pure ()", "frozen-hidden-def", ["FROZEN_EXTRA_DECL"]),
     mute("frozen axioms used", "FROZEN_AXIOM", 's!"{n} uses {a}"', "frozen-sorry-helper"),
     mute("frozen extensions", "FROZEN_ATTRIBUTE", 's!"the module writes {ext}"', "frozen-attr-match_pattern"),
     off("frozen reducibility", J, 'unless generated n || abbrevSig || wfHelper do bad "reducibility" n', "pure ()",
@@ -1308,7 +1314,7 @@ SWEEP = [
     off("frozen protected", J, 'unless generated n do bad "protected" n', "pure ()", "frozen-attr-protected"),
     off("frozen inline", J, 'do bad "inline" n', "do pure ()", "frozen-attr-inline"),
     mute("frozen instance", "FROZEN_ATTRIBUTE", 's!"instance {g} is not one deriving produces"',
-         "frozen-instance-companion-name"),
+         "frozen-instance-on-helper"),
     off("frozen simp", J, 'unless generated n do bad "simp" n', "pure ()", "frozen-attr-simp"),
     off("frozen elab_as_elim", J, 'unless generated n do bad "elab_as_elim" n', "pure ()", "frozen-attr-elab-as-elim"),
     off("frozen grind", J, 'unless generated n do bad "grind" n', "pure ()", "frozen-attr-grind"),

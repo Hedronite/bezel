@@ -325,11 +325,14 @@ def frozenAttributes (env : Environment) (idx : ModuleIdx) (inModule : Name → 
 def topLevelNames : List String := ["DecidableEq", "Repr", "Inhabited",
   "Lean.Elab.autoImplicit", "Lean.Linter.linter.unusedVariables"]
 
-/-- `seal`, `attribute`, `export` and `#check` leave little or nothing in the
-module, but the compiler's reference index records the use. -/
-def frozenReferences (ilean : String) : J Unit := do
+/-- The compiler's reference index says what was written in the source, which
+the module itself does not: it lists each declaration someone wrote (never the
+ones Lean generates), and it records `seal`, `attribute` and `export`, which
+leave little or nothing in the module. -/
+def frozenIndex (env : Environment) (idx : ModuleIdx) (d : Declared) (ilean : String) : J Unit := do
+  let own : NameSet := env.header.moduleData[idx]!.constNames.foldl (init := {}) fun s n => s.insert n
   let text ← IO.FS.readFile ilean
-  let parsed : Except String (Array String) := do
+  let parsed : Except String (List String × Array String) := do
     let j ← Json.parse text
     unless (← j.getObjValAs? Nat "version") == 5 do throw "unknown reference index version"
     let .obj refs ← j.getObjVal? "references" | throw "no references"
@@ -343,10 +346,17 @@ def frozenReferences (ilean : String) : J Unit := do
         let parts ← u.getArr?
         pure (parts.size < 5 || parts[4]! == Json.str "")
       if atTop && !(topLevelNames.contains name) then out := out.push name
-    pure out
+    let .obj decls ← j.getObjVal? "decls" | throw "no declarations"
+    pure (decls.toList.map (·.1), out)
   match parsed with
   | .error e => refuse "FROZEN_BAD" s!"reference index: {e}"
-  | .ok names =>
+  | .ok (written, names) =>
+    for w in written do
+      -- a `let rec` of a helper or claim is written too, and it uses it
+      let n := w.toName
+      unless d.all.contains n || (d.helpers ++ d.claims).any (fun p =>
+          p.isPrefixOf n && reaches env own.contains p n) do
+        refuse "FROZEN_EXTRA_DECL" s!"{w} is written in the frozen module but not named"
     for n in names do refuse "FROZEN_TOPLEVEL_REF" s!"{n} is used outside a declaration"
 
 def frozenModule (env : Environment) (idx : ModuleIdx) (d : Declared) : J Unit := do
@@ -363,11 +373,8 @@ def frozenModule (env : Environment) (idx : ModuleIdx) (d : Declared) : J Unit :
   for ci in md.constants do
     let n := ci.name
     match ci with
+    -- the reference index refuses a written axiom too; this names the cause
     | .axiomInfo _ => refuse "FROZEN_AXIOM" s!"{n}"
-    | .opaqueInfo _ => refuse "FROZEN_EXTRA_DECL" s!"opaque {n}"
-    | .defnInfo v =>
-      if v.safety != .safe && lastStr n != "_unsafe_rec" then
-        refuse "FROZEN_EXTRA_DECL" s!"unsafe or partial {n}"
     | _ => pure ()
     unless isExplained env inModule d n do refuse "FROZEN_EXTRA_DECL" s!"{n}"
   for n in d.helpers ++ d.sigs ++ d.claims do
@@ -760,7 +767,7 @@ unsafe def judge (frozenDir writerOlean : System.FilePath) (frozen : Name)
   let some idx := base.header.moduleNames.idxOf? frozen | throw <| IO.userError "frozen not loaded"
   let d := declaredOf data
   frozenModule base idx d
-  frozenReferences (frozenDir / s!"{frozen}.ilean").toString
+  frozenIndex base idx d (frozenDir / s!"{frozen}.ilean").toString
   if (← get).any (·.startsWith "REFUSE FROZEN_") then return false
   claimShapes base data
   if (← get).any (·.startsWith "REFUSE FROZEN_") then return false

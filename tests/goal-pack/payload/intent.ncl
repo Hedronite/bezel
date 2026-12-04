@@ -26,7 +26,13 @@
       { name = "active", args = [{ name = "e", type = "Span" }, { name = "today", type = "Nat" }], returns = "Bool" },
     ],
     helpers = [
-      { name = "any_fail", args = [{ name = "xs", type = "List(Tag)" }], returns = "Bool" },
+      { name = "any_fail", args = [{ name = "xs", type = "List(Tag)" }], returns = "Bool",
+        lean = m%"
+def any_fail (xs : List Tag) : Bool :=
+  match xs with
+  | [] => false
+  | t :: rest => (t == Tag.D) || any_fail rest
+"% },
       { name = "all_ok", args = [{ name = "xs", type = "List(Tag)" }], returns = "Bool" },
     ],
     laws = [

@@ -8,7 +8,7 @@
   spec_body = "## Fixture\n\nBridle verdict lean_spec.",
   steps = [
     { id = "G0", title = "owns lean paths", role = "qa",
-      paths = ["spec/bridle_verdict.lean", "conformance/bridle_verdict.json", "crates/bezel-bridle/tests/verdict_corpus.rs"],
+      paths = ["spec/bridle_verdict.lean", "conformance/bridle_verdict.json", "crates/bezel-bridle/tests/verdict_conformance.rs"],
       pass = "render ok", fail = "refused" },
   ],
   lean_spec = {
@@ -111,7 +111,7 @@ theorem local_cmd_requires_judgment_above_bar (mode : Mode) (findings : Findings
     corpus = { list_max = 0, cap = 500, out = "conformance/bridle_verdict.json" },
     ties = [
       { impl = "bezel-bridle", repo = "Hedronite/bezel", fns = ["decide"],
-        test = "crates/bezel-bridle/tests/verdict_corpus.rs" },
+        test = "crates/bezel-bridle/tests/verdict_conformance.rs" },
     ],
   },
 }

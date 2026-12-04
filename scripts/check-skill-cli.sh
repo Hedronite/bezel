@@ -46,6 +46,10 @@ grep -qF 'lean_spec' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document lean_spec"
 grep -qF 'LAW_UNQUANTIFIED' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document lean contract codes"
+grep -qF 'TYPE_SHAPE' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not document TYPE_SHAPE"
+grep -qF 'TYPE_RECURSIVE' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not document TYPE_RECURSIVE"
 if grep -nE '/(Users|home)/|localhost|@[A-Za-z0-9._-]+\.(com|dev|net)' \
   "$skills/goal-pack/SKILL.md" "$skills/goal-pack/law.ncl" "$skills/goal-pack/materialize.nu"
 then
@@ -1688,6 +1692,31 @@ PY
 
 gp_lean_export bridle "$gp_repo/bridle/pack.ncl" 432
 gp_lean_export payload "$gp_repo/payload/pack.ncl" 3335
+
+if ! "$nickel" export --format json "$gp_repo/payload/pack.ncl" >"$work/out" 2>"$work/out.err"; then
+  cat "$work/out.err" >&2
+  fail "payload fixture nickel export failed"
+fi
+stmt=$(python3 - "$work/out" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+for f in doc["files"]:
+    if f["path"].endswith("lean/payload/statements.lean"):
+        print(f["content"], end="")
+        break
+else:
+    raise SystemExit("missing statements.lean")
+PY
+)
+echo "$stmt" | rg -q '^inductive Tag where' || fail "statements.lean missing inductive Tag"
+echo "$stmt" | rg -q '^def any_fail \(xs : List Tag\)' || fail "statements.lean missing frozen any_fail"
+echo "$stmt" | rg -q '^theorem fail_dominates' || fail "statements.lean missing fail_dominates theorem"
+
+if ! "$nickel" export --format json "$gp_repo/positive/tie-hash-owned/pack.ncl" >"$work/out" 2>"$work/out.err"; then
+  cat "$work/out.err" >&2
+  fail "tie-hash-owned positive export failed"
+fi
+
 for row in \
   "law-unquantified:LAW_UNQUANTIFIED" \
   "law-id-dup:LAW_ID_DUP" \
@@ -1695,7 +1724,10 @@ for row in \
   "spec-float:SPEC_FLOAT" \
   "domain-too-large:DOMAIN_TOO_LARGE" \
   "tie-missing:TIE_MISSING" \
-  "spec-unowned:SPEC_UNOWNED"
+  "spec-unowned:SPEC_UNOWNED" \
+  "payload-float-field:SPEC_FLOAT" \
+  "type-shape:TYPE_SHAPE" \
+  "type-recursive:TYPE_RECURSIVE"
 do
   dir=${row%%:*}
   code=${row##*:}

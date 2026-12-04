@@ -209,7 +209,9 @@ The same monotone rule holds for the other knobs: `fence_max` may tighten
 | `SPEC_FLOAT` | a `lean_spec` type uses float |
 | `DOMAIN_TOO_LARGE` | the `lean_spec` corpus size Nickel computes exceeds `cap` |
 | `TIE_MISSING` | `lean_spec.ties` is empty |
-| `SPEC_UNOWNED` | no step `paths` entry covers `repo_path`, `corpus.out`, or a tie's `test` |
+| `SPEC_UNOWNED` | no step `paths` entry covers `repo_path`, `corpus.out`, or a tie's `test` file path (a `#test` suffix is stripped for ownership) |
+| `TYPE_SHAPE` | an enum or payload-sum type definition has the wrong Nickel shape |
+| `TYPE_RECURSIVE` | a user type depends on itself or a mutual cycle |
 
 Coded violations arrive as `CODE: detail` lines. A whole-pack contract reports
 every violation at once (`PACK_INVALID: N violation(s)` with one entry per

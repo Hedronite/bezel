@@ -36,6 +36,60 @@ let has_float = fun t =>
   std.string.contains "F32" t || std.string.contains "Float" t || std.string.contains "float" t in
 let type_known = fun types records name =>
   is_builtin_type name || std.record.has_field name types || std.record.has_field name records in
+let lean_type_name = fun t =>
+  let rec go = fun s =>
+    if list_inner s != null then "List " ++ go (list_inner s) else s in
+  go t in
+let path_base = fun p =>
+  if std.string.contains "#" p then
+    std.string.substring 0 (std.string.find "#" p).index p
+  else p in
+let field_type_strings = fun types records name =>
+  if std.record.has_field name types then
+    let def = std.record.get name types in
+    if std.typeof def == 'Array then []
+    else if std.typeof def == 'Record then
+      std.array.flat_map (fun ctor =>
+        let v = ctor.value in
+        if std.typeof v == 'Record then std.array.map (fun f => f.value) (std.record.to_array v)
+        else []) (std.record.to_array def)
+    else []
+  else if std.record.has_field name records then
+    std.array.map (fun fname =>
+      std.record.get fname (std.record.get name records)) (std.record.fields (std.record.get name records))
+  else [] in
+let strings_only = fun arr =>
+  std.array.length (std.array.filter (fun c => (std.typeof c == 'String)) arr) == std.array.length arr in
+let type_shape_error = fun name def =>
+  if std.typeof def == 'Array then
+    if strings_only def then null else "TYPE_SHAPE: enum type %{name} constructors must be strings"
+  else if std.typeof def == 'Record then
+    let bad = std.array.filter (fun e =>
+      let v = e.value in
+      if std.typeof v == 'Record then
+        let fields = std.record.to_array v in
+        if fields == [] then false
+        else !(strings_only (std.array.map (fun f => f.value) fields))
+      else true) (std.record.to_array def) in
+    if bad == [] then null else "TYPE_SHAPE: payload type %{name} has an invalid constructor field"
+  else "TYPE_SHAPE: type %{name} must be an enum array or a payload record" in
+let all_shape_errors = fun type_defs record_defs =>
+  std.array.flat_map (fun name =>
+    present [type_shape_error name (std.record.get name type_defs)]) (std.record.fields type_defs)
+  @ std.array.flat_map (fun name =>
+      present [type_shape_error name (std.record.get name record_defs)]) (std.record.fields record_defs) in
+let direct_user_deps = fun types records name =>
+  std.array.filter (fun d => !is_builtin_type d && type_known types records d)
+    (field_type_strings types records name) in
+let rec type_reaches = fun types records current goal visited =>
+  if current == goal && std.array.length visited > 0 then true
+  else if std.array.elem current visited then false
+  else
+    std.array.any (fun d => type_reaches types records d goal (visited @ [current]))
+      (direct_user_deps types records current) in
+let cyclic_type_names = fun types records =>
+  std.array.filter (fun n => type_reaches types records n n []) (
+    std.record.fields types @ std.record.fields records) in
 let rec type_size = fun types records list_max nat_max name =>
   if has_float name then 0
   else if list_inner name != null then
@@ -57,7 +111,9 @@ let rec type_size = fun types records list_max nat_max name =>
     else 0
   else if std.record.has_field name records then
     std.array.fold_left (fun acc ft =>
-      acc * type_size types records list_max nat_max ft) 1 (std.record.fields (std.record.get name records))
+      acc * type_size types records list_max nat_max ft) 1
+      (std.array.map (fun fname =>
+        std.record.get fname (std.record.get name records)) (std.record.fields (std.record.get name records)))
   else 0 in
 let arg_types = fun args => std.array.map (fun a => a.type) args in
 let fn_domain = fun types records corpus fn =>
@@ -71,30 +127,39 @@ let corpus_total = fun ls =>
   std.array.fold_left (fun acc fn =>
     acc + fn_domain types records ls.corpus fn) 0 ls.fns in
 let path_owned = fun steps target =>
+  let base = path_base target in
   std.array.any (fun s =>
-    std.array.any (fun p => paths_collide p target) s.paths) steps in
-let collect_type_names = fun names =>
-  std.array.fold_left (fun acc n => if std.array.elem n acc then acc else acc @ [n]) [] names in
-let rec classify_type = fun types records t =>
+    std.array.any (fun p =>
+      let pb = path_base p in
+      paths_collide p target || paths_collide pb target || paths_collide p base
+        || paths_collide pb base) s.paths) steps in
+let rec classify_expr = fun types records t =>
   if has_float t then 'float
-  else if list_inner t != null then classify_type types records (list_inner t)
+  else if list_inner t != null then classify_expr types records (list_inner t)
   else if is_builtin_type t then 'ok
-  else if type_known types records t then 'ok
-  else 'unknown in
+  else if !type_known types records t then 'unknown
+  else 'ok in
+let all_schema_type_exprs = fun types records =>
+  uniq (std.array.flat_map (field_type_strings types records) (
+    std.record.fields types @ std.record.fields records)) in
+let usage_type_exprs = fun ls types records =>
+  std.array.flat_map (fun fn => arg_types fn.args @ [fn.returns]) ls.fns
+  @ std.array.flat_map (fun l =>
+      std.array.map (fun b => b.type) l.binders
+      @ (if std.record.has_field "exists" l then std.array.map (fun b => b.type) l.exists else [])) ls.laws
+  @ (if std.record.has_field "helpers" ls then
+      std.array.flat_map (fun h => arg_types h.args @ [h.returns]) ls.helpers else []) in
 let lean_violations = fun ls steps =>
   if ls == null then [] else
-  let types = ls.types in
-  let records = if std.record.has_field "records" ls then ls.records else {} in
+  let type_defs = ls.types in
+  let record_defs = if std.record.has_field "records" ls then ls.records else {} in
   let corpus = ls.corpus in
-  let type_names = collect_type_names (
-    std.array.flat_map (fun fn => arg_types fn.args @ [fn.returns]) ls.fns
-    @ std.array.flat_map (fun l =>
-        std.array.map (fun b => b.type) l.binders
-        @ (if std.record.has_field "exists" l then std.array.map (fun b => b.type) l.exists else [])) ls.laws
-    @ (if std.record.has_field "helpers" ls then
-        std.array.flat_map (fun h => arg_types h.args @ [h.returns]) ls.helpers else [])
-  ) in
-  let cls = std.array.map (classify_type types records) type_names in
+  let shape_vs = all_shape_errors type_defs record_defs in
+  let cyclic = cyclic_type_names type_defs record_defs in
+  let cycle_vs = std.array.map (fun n =>
+    "TYPE_RECURSIVE: type %{n} is self or mutually recursive") cyclic in
+  let exprs = uniq (usage_type_exprs ls type_defs record_defs @ all_schema_type_exprs type_defs record_defs) in
+  let cls = std.array.map (classify_expr type_defs record_defs) exprs in
   let law_ids = std.array.map (fun l => l.id) ls.laws in
   let law_names = std.array.map (fun l => l.name) ls.laws in
   let dup_ids = uniq (std.array.filter (fun i =>
@@ -103,7 +168,7 @@ let lean_violations = fun ls steps =>
     std.array.length (std.array.filter (fun x => x == n) law_names) > 1) law_names) in
   let unquant = std.array.map (fun l => l.id) (std.array.filter (fun l =>
     std.array.length l.binders == 0) ls.laws) in
-  let total = corpus_total ls in
+  let total = if cyclic == [] then corpus_total ls else 0 in
   let cap = corpus.cap in
   let tie_vs = if std.array.length ls.ties == 0 then ["TIE_MISSING: lean_spec ties is empty"] else [] in
   let unowned = present [
@@ -112,7 +177,7 @@ let lean_violations = fun ls steps =>
   ] @ std.array.flat_map (fun t =>
       if path_owned steps t.test then [] else
       ["SPEC_UNOWNED: no step path covers tie test %{t.test}"]) ls.ties in
-  present [
+  shape_vs @ cycle_vs @ present [
     (if unquant == [] then null else "LAW_UNQUANTIFIED: laws %{join ", " unquant} have no binder"),
     (if dup_ids == [] && dup_names == [] then null
      else "LAW_ID_DUP: duplicate law id or name %{join ", " (dup_ids @ dup_names)}"),
@@ -120,8 +185,43 @@ let lean_violations = fun ls steps =>
     (if std.array.elem 'unknown cls then "TYPE_UNKNOWN: a binder or arg names an unknown type" else null),
     (if total <= cap then null else "DOMAIN_TOO_LARGE: corpus size %{num total} exceeds cap %{num cap}"),
   ] @ tie_vs @ unowned in
+let render_ctor = fun cname cval =>
+  if std.typeof cval == 'Record && std.array.length (std.record.fields cval) == 0 then "  | %{cname}"
+  else if std.typeof cval == 'Record then
+    let ps = std.array.map (fun f => "%{f.field} : %{lean_type_name f.value}") (std.record.to_array cval) in
+    "  | %{cname} (%{join ", " ps})"
+  else "" in
+let render_inductive = fun name def =>
+  if std.typeof def == 'Array then
+    join "\n" (["inductive %{name} where"] @ std.array.map (fun c => "  | %{c}") def)
+  else if std.typeof def == 'Record then
+    join "\n" (["inductive %{name} where"]
+      @ std.array.map (fun e => render_ctor e.field e.value) (std.record.to_array def))
+  else "" in
+let render_structure = fun name fields_rec =>
+  join "\n" (["structure %{name} where"]
+    @ std.array.map (fun e => "  %{e.field} : %{lean_type_name e.value}") (std.record.to_array fields_rec)) in
+let type_spec_line = fun name def =>
+  if std.typeof def == 'Array then "- `%{name}`: %{join ", " def}"
+  else if std.typeof def == 'Record then
+    let ctors = std.array.map (fun e =>
+      if std.typeof e.value == 'Record && std.array.length (std.record.fields e.value) == 0 then e.field
+      else if std.typeof e.value == 'Record then
+        let ps = std.array.map (fun f => "%{f.field}: %{f.value}") (std.record.to_array e.value) in
+        "%{e.field}(%{join ", " ps})"
+      else e.field) (std.record.to_array def) in
+    "- `%{name}`: %{join ", " ctors}"
+  else "- `%{name}`" in
 let lean_spec_section = fun ls =>
   let total = corpus_total ls in
+  let records = if std.record.has_field "records" ls then ls.records else {} in
+  let type_lines = std.array.map (fun n =>
+    type_spec_line n (std.record.get n ls.types)) (std.record.fields ls.types) in
+  let helper_lines = if std.record.has_field "helpers" ls then
+    std.array.flat_map (fun h =>
+      if std.record.has_field "lean" h && h.lean != null then
+        ["- `%{h.name}`: frozen helper (see statements.lean)"] else []) ls.helpers
+  else [] in
   join "\n" ([
     "## Lean spec",
     "",
@@ -130,8 +230,13 @@ let lean_spec_section = fun ls =>
     "- Corpus cap: %{num ls.corpus.cap}; computed total: %{num total}",
     "- Output: `%{ls.corpus.out}`",
     "",
-    "### Functions",
+    "### Types",
   ]
+  @ type_lines
+  @ (if std.record.fields records == [] then [] else ["", "### Records"]
+     @ std.array.map (fun n => type_spec_line n (std.record.get n records)) (std.record.fields records))
+  @ (if helper_lines == [] then [] else ["", "### Frozen helpers"] @ helper_lines)
+  @ ["", "### Functions"]
   @ std.array.map (fun fn =>
       "- `%{fn.name}`(%{join ", " (std.array.map (fun a => "%{a.name}: %{a.type}") fn.args)}): %{fn.returns}")
     ls.fns
@@ -142,13 +247,23 @@ let lean_spec_section = fun ls =>
   @ [""]) in
 let lean_rubric_rows = [
   { id = "L1", pass = "each law binds at least one input and states a quantified property", fail = "a law has no binder or restates a lookup table" },
-  { id = "L2", pass = "the committed corpus byte-matches the manifest and regenerates cleanly", fail = "corpus drift or manifest mismatch" },
+  { id = "L2", pass = "the committed corpus equals the regenerated one", fail = "corpus drift or manifest mismatch" },
   { id = "L3", pass = "every tie runs the full corpus with zero skips", fail = "a tie skips cases or is missing" },
 ] in
 let lean_fence_extra = fun ls =>
   "LEAN: lean4 checks %{ls.repo_path} exit 0; statements sync; corpus sync; ties green." in
 let lean_statements = fun ls =>
-  join "\n\n" (std.array.map (fun l => l.lean) ls.laws) ++ "\n" in
+  let records = if std.record.has_field "records" ls then ls.records else {} in
+  let inductive_blocks = std.array.map (fun n =>
+    render_inductive n (std.record.get n ls.types)) (std.record.fields ls.types) in
+  let structure_blocks = std.array.map (fun n =>
+    render_structure n (std.record.get n records)) (std.record.fields records) in
+  let helper_blocks = if std.record.has_field "helpers" ls then
+    present (std.array.map (fun h =>
+      if std.record.has_field "lean" h && h.lean != null then h.lean else null) ls.helpers)
+  else [] in
+  let law_blocks = std.array.map (fun l => l.lean) ls.laws in
+  join "\n\n" (inductive_blocks @ structure_blocks @ helper_blocks @ law_blocks) ++ "\n" in
 let lean_corpus_json = fun ls =>
   let types = ls.types in
   let records = if std.record.has_field "records" ls then ls.records else {} in
@@ -325,7 +440,7 @@ let PackValid = std.contract.custom (fun _label v =>
   review_body | String,
   spec_body | String,
   # Optional Lean spec record (null keeps G0 render bytes unchanged).
-  lean_spec | Dyn | default = null,
+  lean_spec | default = null,
   # Live seat facts, supplied by `materialize.nu --facts` through a temporary
   # wrapper. The default keeps intents without facts byte-identical.
   facts | {

@@ -8,6 +8,7 @@ const BANNED = [
   "sorry" "admit" "axiom" "native_decide" "attribute" "set_option" "mutual"
   "abbrev" "opaque" "section" "elab" "infix" "infixl" "infixr" "prefix" "postfix"
   "example" "export" "instance"
+  "run_cmd" "run_elab" "run_meta" "initialize" "builtin_initialize"
 ]
 
 const DECL_MODS = [
@@ -196,6 +197,21 @@ def lex-tokens [text: string] {
       $tokens = ($tokens | append { kind: "sym", text: "->", start: $start, end: ($start + 2) })
       $i = $i + 2
       continue
+    }
+
+    if $c == "`" {
+      mut j = $i + 1
+      while $j < $n {
+        let ch = (chars-at $cs $j)
+        if $ch == " " or $ch == "\t" or $ch == "\r" or $ch == "\n" { $j = $j + 1; continue }
+        break
+      }
+      if $j < $n {
+        let nc = (chars-at $cs $j)
+        if $nc == "(" or $nc == "[" or $nc == "{" {
+          return { ok: false, error: "syntax quotation refused", tokens: [] }
+        }
+      }
     }
 
     $tokens = ($tokens | append { kind: "other", text: $c, start: $start, end: ($start + 1) })
@@ -596,6 +612,19 @@ def check-banned-tokens [tokens: list] {
     if $t.kind == "word" and ($t.text in $BANNED) {
       $errs = ($errs | append $"banned token: ($t.text)")
     }
+    if $t.kind == "word" and $t.text == "deriving" {
+      mut j = $i + 1
+      while $j < $n {
+        let u = (token-at $tokens $j)
+        if $u.kind == "eof" { break }
+        if $u.kind == "word" and (is-cmd-word $u.text) { break }
+        if $u.kind == "word" and $u.text == "instance" {
+          $errs = ($errs | append "banned token: instance")
+          break
+        }
+        $j = $j + 1
+      }
+    }
     $i = $i + 1
   }
   $errs | uniq
@@ -780,32 +809,45 @@ def run-lean-sync [statements_path: string, spec_path: string] {
     }
   }
 
-  let spec_types = (scan-all-spec-types $tokens $spec_raw)
-  for td in $spec_types {
-    let p = $td.result
-    if not $p.ok {
-      $refusals = ($refusals | append $p.error)
-      continue
+  for td in (scan-all-spec-types $tokens $spec_raw) {
+    if not $td.result.ok {
+      $refusals = ($refusals | append $td.result.error)
     }
-    let stmt_block = ($blocks | where {|b|
-      let k = (block-kind $b)
+  }
+
+  for b in $blocks {
+    let k = (block-kind $b)
+    if $k == "inductive" or $k == "structure" {
+      let head = (($b | lines | first) | str trim)
+      let nm = (decl-name-from-head $head $k)
+      let stmt_p = (parse-type-decl-from-block $b $k)
+      if not $stmt_p.ok {
+        $refusals = ($refusals | append $stmt_p.error)
+        continue
+      }
+      let sites = (find-decls $tokens $k $nm)
+      if ($sites | length) != 1 {
+        let other_kw = if $k == "inductive" { "structure" } else { "inductive" }
+        if ((find-decls $tokens $other_kw $nm) | length) > 0 {
+          $refusals = ($refusals | append $"listed ($k) ($nm) but spec declares ($other_kw)")
+        } else {
+          $refusals = ($refusals | append $"($k) ($nm) missing or duplicated in spec")
+        }
+        continue
+      }
+      let site = ($sites | first)
+      let spec_p = (parse-type-decl $tokens $site.idx $spec_raw $k)
+      if not $spec_p.ok {
+        $refusals = ($refusals | append $spec_p.error)
+        continue
+      }
       if $k == "inductive" {
-        (decl-name-from-head (($b | lines | first) | str trim) "inductive") == $p.name
-      } else if $k == "structure" {
-        (decl-name-from-head (($b | lines | first) | str trim) "structure") == $p.name
-      } else { false }
-    } | first)
-    if $stmt_block != null {
-      let sp = (parse-type-decl-from-block $stmt_block $td.kind)
-      if not $sp.ok {
-        $refusals = ($refusals | append $sp.error)
-      } else if $td.kind == "inductive" {
-        if not (ctors-equal $sp.ctors $p.ctors) {
-          $refusals = ($refusals | append $"inductive ($p.name) mismatch")
+        if not (ctors-equal $stmt_p.ctors $spec_p.ctors) {
+          $refusals = ($refusals | append $"inductive ($nm) mismatch")
         }
       } else {
-        if not (fields-equal $sp.fields $p.fields) {
-          $refusals = ($refusals | append $"structure ($p.name) mismatch")
+        if not (fields-equal $stmt_p.fields $spec_p.fields) {
+          $refusals = ($refusals | append $"structure ($nm) mismatch")
         }
       }
     }

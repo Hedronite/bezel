@@ -76,5 +76,18 @@ for f in "${r2_bridle_refuse[@]}"; do
   run_sync "$bridle_stmt" "$r2/$f" 2 "r2/refuse/$f"
 done
 
-n=$(( ${#must_refuse[@]} + ${#must_pass_specs[@]} + 3 + ${#r2_attack_refuse[@]} + ${#r2_bridle_refuse[@]} ))
+loc=$cases/locate-statements.lean
+r3=$cases/specs/r3
+[[ -f "$loc" && -d "$r3" ]] || fail "missing locate-statements or r3 specs"
+
+r3_refuse=(
+  p-quot-deleted-law.lean p-run-cmd.lean p-run-elab.lean p-run-meta.lean
+  p-initialize2.lean p-builtin2.lean p-structure-absent.lean p-inductive-absent.lean
+  p-kind-swapped.lean
+)
+for f in "${r3_refuse[@]}"; do
+  run_sync "$loc" "$r3/$f" 2 "r3/refuse/$f"
+done
+
+n=$(( ${#must_refuse[@]} + ${#must_pass_specs[@]} + 3 + ${#r2_attack_refuse[@]} + ${#r2_bridle_refuse[@]} + ${#r3_refuse[@]} ))
 echo "run-r4-cases: ok ($n cases)"

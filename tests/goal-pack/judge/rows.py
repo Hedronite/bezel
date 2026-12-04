@@ -1036,7 +1036,7 @@ add("constant-all", "payload", ["THEOREM_MISSING", "OUTPUT_UNREACHED"],
 def _(c):
     active = cut(c["writer"], "def active (e", "private theorem any_fail_append")
     writer_sub(c, active, "def active (_ : Span) (_ : Nat) : Bool := true\n\n")
-    law = cut(c["writer"], "theorem invalid_span_covers_nothing", "theorem two_a_tags_pass")
+    law = cut(c["writer"], "theorem invalid_span_covers_nothing", "private theorem no_fail_of_all_ok")
     writer_sub(c, law, "theorem invalid_span_covers_nothing : Law_invalid_span_covers_nothing score combine active := by sorry\n\n")
 
 

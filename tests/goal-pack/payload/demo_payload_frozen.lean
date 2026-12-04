@@ -71,6 +71,21 @@ def Law_invalid_span_covers_nothing (score : Sig_score) (combine : Sig_combine) 
   ∀ (e : Span) (today : Nat),
     active e today = true → ∃ d, e = Span.Valid d ∧ today < d
 
+def Law_other_tags_make_a_gap (score : Sig_score) (combine : Sig_combine) (active : Sig_active) : Prop :=
+  ∀ (xs : List Tag), any_fail xs = false → all_ok xs = false → score xs = Row.Gap
+
+def Law_all_a_scores_pass (score : Sig_score) (combine : Sig_combine) (active : Sig_active) : Prop :=
+  ∀ (xs : List Tag), all_ok xs = true → score xs = Row.Pass
+
+def Law_missed_is_fail_or_gap (score : Sig_score) (combine : Sig_combine) (active : Sig_active) : Prop :=
+  ∀ (xs : List Tag), combine xs true = (if any_fail xs = true then Row.Fail else Row.Gap)
+
+def Law_nothing_missed_is_the_score (score : Sig_score) (combine : Sig_combine) (active : Sig_active) : Prop :=
+  ∀ (xs : List Tag), xs ≠ [] → combine xs false = score xs
+
+def Law_earlier_days_are_active (score : Sig_score) (combine : Sig_combine) (active : Sig_active) : Prop :=
+  ∀ (d today : Nat), today < d → active (Span.Valid d) today = true
+
 def Example_two_a_tags_pass (score : Sig_score) (combine : Sig_combine) (active : Sig_active) : Prop :=
   score [Tag.A, Tag.A] = Row.Pass
 

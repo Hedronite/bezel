@@ -250,8 +250,10 @@ What it does:
 `corpus.sha256` is the pack's. Without it the judge refuses `CORPUS_UNPINNED`.
 To pin a new corpus: generate it with `--write`, have QA review it, put its
 sha256 (the judge prints it) in the intent, and render again. A new Lean version
-changes the bytes and needs a new pin. `JUDGE_TIMEOUT` (seconds, default 600)
-bounds the writer build and the judge step.
+changes the bytes and needs a new pin.
+A first-corpus review states how many cases the sentences, laws and examples leave open.
+
+`JUDGE_TIMEOUT` (seconds, default 600) bounds the writer build and the judge step.
 
 | Codes | Meaning |
 |---|---|

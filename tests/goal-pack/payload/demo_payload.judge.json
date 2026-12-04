@@ -30,7 +30,12 @@
     "pass_needs_all",
     "order_irrelevant",
     "more_tags_never_better",
-    "invalid_span_covers_nothing"
+    "invalid_span_covers_nothing",
+    "other_tags_make_a_gap",
+    "all_a_scores_pass",
+    "missed_is_fail_or_gap",
+    "nothing_missed_is_the_score",
+    "earlier_days_are_active"
   ],
   "list_max": 4,
   "namespace": "DemoPayload",

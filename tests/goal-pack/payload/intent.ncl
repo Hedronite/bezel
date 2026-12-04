@@ -85,6 +85,31 @@ def cat (a b : List Tag) : List Tag := a ++ b
 ∀ (e : Span) (today : Nat),
   active e today = true → ∃ d, e = Span.Valid d ∧ today < d
 "% },
+      { id = "P6", name = "other_tags_make_a_gap",
+        says = "If no tag in xs is D and not every tag is A, the score of xs is Gap.",
+        lean = m%"
+∀ (xs : List Tag), any_fail xs = false → all_ok xs = false → score xs = Row.Gap
+"% },
+      { id = "P7", name = "all_a_scores_pass",
+        says = "If every tag in xs is A, the score of xs is Pass.",
+        lean = m%"
+∀ (xs : List Tag), all_ok xs = true → score xs = Row.Pass
+"% },
+      { id = "P8", name = "missed_is_fail_or_gap",
+        says = "With something missed, combine gives Fail if any tag in xs is D, and Gap otherwise, also for an empty list.",
+        lean = m%"
+∀ (xs : List Tag), combine xs true = (if any_fail xs = true then Row.Fail else Row.Gap)
+"% },
+      { id = "P9", name = "nothing_missed_is_the_score",
+        says = "With nothing missed, combine of a nonempty list is its score.",
+        lean = m%"
+∀ (xs : List Tag), xs ≠ [] → combine xs false = score xs
+"% },
+      { id = "P10", name = "earlier_days_are_active",
+        says = "A span valid for day d is active on every day before d.",
+        lean = m%"
+∀ (d today : Nat), today < d → active (Span.Valid d) today = true
+"% },
     ],
     examples = [
       { id = "X1", name = "two_a_tags_pass",

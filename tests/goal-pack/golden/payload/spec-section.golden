@@ -100,6 +100,36 @@
     active e today = true → ∃ d, e = Span.Valid d ∧ today < d
   ```
 
+- **P6** other_tags_make_a_gap: If no tag in xs is D and not every tag is A, the score of xs is Gap.
+
+  ```lean
+  ∀ (xs : List Tag), any_fail xs = false → all_ok xs = false → score xs = Row.Gap
+  ```
+
+- **P7** all_a_scores_pass: If every tag in xs is A, the score of xs is Pass.
+
+  ```lean
+  ∀ (xs : List Tag), all_ok xs = true → score xs = Row.Pass
+  ```
+
+- **P8** missed_is_fail_or_gap: With something missed, combine gives Fail if any tag in xs is D, and Gap otherwise, also for an empty list.
+
+  ```lean
+  ∀ (xs : List Tag), combine xs true = (if any_fail xs = true then Row.Fail else Row.Gap)
+  ```
+
+- **P9** nothing_missed_is_the_score: With nothing missed, combine of a nonempty list is its score.
+
+  ```lean
+  ∀ (xs : List Tag), xs ≠ [] → combine xs false = score xs
+  ```
+
+- **P10** earlier_days_are_active: A span valid for day d is active on every day before d.
+
+  ```lean
+  ∀ (d today : Nat), today < d → active (Span.Valid d) today = true
+  ```
+
 ### Examples
 - **X1** two_a_tags_pass: Two A tags score Pass.
 

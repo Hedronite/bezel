@@ -104,6 +104,45 @@ theorem invalid_span_covers_nothing : Law_invalid_span_covers_nothing score comb
   | .Invalid =>
     simp [active] at h
 
+private theorem no_fail_of_all_ok (xs : List Tag) (h : all_ok xs = true) : any_fail xs = false := by
+  induction xs with
+  | nil => simp [any_fail]
+  | cons t rest ih =>
+    rw [all_ok_cons] at h
+    simp at h
+    obtain ⟨ht, hr⟩ := h
+    subst ht
+    simp [any_fail_cons, ih hr]
+
+theorem other_tags_make_a_gap : Law_other_tags_make_a_gap score combine active := by
+  intro xs hf ha
+  have he : xs.isEmpty = false := by
+    cases xs with
+    | nil => simp [all_ok] at ha
+    | cons t rest => rfl
+  simp [score, scoreNat, hf, ha, he]
+
+theorem all_a_scores_pass : Law_all_a_scores_pass score combine active := by
+  intro xs h
+  simp [score, scoreNat, no_fail_of_all_ok xs h, h]
+
+theorem missed_is_fail_or_gap : Law_missed_is_fail_or_gap score combine active := by
+  intro xs
+  simp [combine]
+
+theorem nothing_missed_is_the_score : Law_nothing_missed_is_the_score score combine active := by
+  intro xs h
+  have he : xs.isEmpty = false := by
+    cases xs with
+    | nil => exact absurd rfl h
+    | cons t rest => rfl
+  by_cases hf : any_fail xs = true <;> by_cases ha : all_ok xs = true <;>
+    simp [combine, score, scoreNat, hf, ha, he]
+
+theorem earlier_days_are_active : Law_earlier_days_are_active score combine active := by
+  intro d today h
+  simp [active, h]
+
 theorem two_a_tags_pass : Example_two_a_tags_pass score combine active := by exact rfl
 theorem empty_scores_pass : Example_empty_scores_pass score combine active := by exact rfl
 theorem empty_combine_unset : Example_empty_combine_unset score combine active := by exact rfl

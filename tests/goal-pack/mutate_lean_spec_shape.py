@@ -96,6 +96,22 @@ def delete_at(root: Any, parts: list[Any]) -> Any | None:
     return doc
 
 
+def write_mutation_pack(repo: Path, mutant_path: Path) -> Path:
+    law = (repo / ".agents/skills/goal-pack/law.ncl").resolve()
+    intent = (repo / "tests/goal-pack/payload/intent.ncl").resolve()
+    mutant = mutant_path.resolve()
+    body = f"""let law = import {json.dumps(str(law))} in
+let payload = import {json.dumps(str(intent))} in
+let base =
+  std.record.from_array
+    (std.array.filter (fun e => e.field != "lean_spec") (std.record.to_array payload)) in
+((law & base) & {{ lean_spec = import {json.dumps(str(mutant))} }}).out
+"""
+    pack_path = mutant_path.parent / "pack.ncl"
+    pack_path.write_text(body, encoding="utf-8")
+    return pack_path
+
+
 def run_materialize(
     *,
     nu: str,
@@ -176,11 +192,18 @@ def check_case(
 def main() -> int:
     repo = Path(os.environ.get("BEZEL_ROOT", Path(__file__).resolve().parents[2]))
     fixture = repo / "tests/goal-pack/payload/lean_spec.json"
-    pack = repo / "tests/goal-pack/mutation/pack.ncl"
     materialize = repo / ".agents/skills/goal-pack/materialize.nu"
     nu = os.environ.get("NU", "nu")
     timeout_s = float(os.environ.get("GP_LEAN_MUT_TIMEOUT", "15"))
-    mutant_path = pack.parent / "lean_spec_mutant.json"
+    work_dir = Path(
+        os.environ.get(
+            "GP_LEAN_MUT_WORK",
+            tempfile.mkdtemp(prefix="gp-lean-mut-"),
+        )
+    )
+    work_dir.mkdir(parents=True, exist_ok=True)
+    mutant_path = work_dir / "lean_spec_mutant.json"
+    pack = write_mutation_pack(repo, mutant_path)
 
     lean = json.loads(fixture.read_text(encoding="utf-8"))
     nodes = list(iter_nodes([], lean))

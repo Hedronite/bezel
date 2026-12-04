@@ -143,6 +143,7 @@ active (Span.Valid 5) 3 = true
       nat_max = 30,
       cap = 100000,
       out = "conformance/demo_payload.json",
+      sha256 = "49c8ba194fc53ad5a6b5b520e0e03463abbb93588d8ff8416afe6d922cb0b630",
       expect_map = { Pass = "pass", Fail = "fail", Gap = "gap", Skip = "skip", Idle = "idle", Unset = "unset" },
       unreached = {
         score = {

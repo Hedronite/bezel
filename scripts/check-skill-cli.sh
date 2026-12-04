@@ -33,15 +33,21 @@ do
 done
 
 # goal-pack: public Tier-2 skill. One envelope, public text, no store paths.
-for f in goal-pack/SKILL.md goal-pack/law.ncl goal-pack/materialize.nu goal-pack/lean-sync.nu; do
+for f in goal-pack/SKILL.md goal-pack/law.ncl goal-pack/materialize.nu goal-pack/judge.sh goal-pack/Judge.lean; do
   [[ -f "$skills/$f" ]] || fail "missing $skills/$f"
 done
 grep -qF '{ ok, command, exit, data, error }' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document the shared envelope"
 grep -q 'nu materialize.nu' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not call materialize.nu"
-grep -q 'nu lean-sync.nu' "$skills/goal-pack/SKILL.md" \
-  || fail "goal-pack SKILL.md does not call lean-sync.nu"
+grep -q 'bash judge.sh' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not call judge.sh"
+for code in CORPUS_UNPINNED CORPUS_PIN_MISMATCH CORPUS_DRIFT JUDGE_TIMEOUT SOURCE_TAMPERED KERNEL_REPLAY \
+  FROZEN_EXTRA_DECL FROZEN_TOPLEVEL_REF DOMAIN_UNSUPPORTED CORPUS_STUCK
+do
+  grep -qF "$code" "$skills/goal-pack/SKILL.md" \
+    || fail "goal-pack SKILL.md does not document judge code $code"
+done
 grep -qF 'list_floor' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document the layer floor helper"
 grep -qF 'lean_spec' "$skills/goal-pack/SKILL.md" \
@@ -69,13 +75,13 @@ for rule in partial_fixpoint 'decide +kernel' 'String.contains'; do
 done
 if grep -nE '/(Users|home)/|localhost|@[A-Za-z0-9._-]+\.(com|dev|net)' \
   "$skills/goal-pack/SKILL.md" "$skills/goal-pack/law.ncl" "$skills/goal-pack/materialize.nu" \
-  "$skills/goal-pack/lean-sync.nu"
+  "$skills/goal-pack/judge.sh" "$skills/goal-pack/Judge.lean"
 then
   fail "goal-pack files contain a private-looking path, host, or address"
 fi
 if grep -nF '/nix/store' \
   "$skills/goal-pack/SKILL.md" "$skills/goal-pack/law.ncl" "$skills/goal-pack/materialize.nu" \
-  "$skills/goal-pack/lean-sync.nu"
+  "$skills/goal-pack/judge.sh" "$skills/goal-pack/Judge.lean"
 then
   fail "goal-pack files hardcode a store path; resolve nickel by flag, env, or PATH"
 fi
@@ -1700,10 +1706,10 @@ gp_lean_neg() {
     || fail "lean negative $name wrote files under $v"
 }
 
-# A fixture renders its frozen module, its judge data and its SPEC section byte
-# for byte as checked in, and states its computed corpus total.
+# A fixture renders its SPEC section as checked in, and its frozen module and
+# judge data byte for byte as committed beside the spec they belong to.
 gp_lean_export() {
-  local name=$1 pack=$2 want_total=$3
+  local name=$1 pack=$2 want_total=$3 spec_dir=$4
   if ! "$nickel" export --format json "$pack" >"$work/out" 2>"$work/out.err"; then
     cat "$work/out.err" >&2
     fail "lean fixture $name nickel export failed"
@@ -1712,18 +1718,18 @@ gp_lean_export() {
     cat "$work/out.err" >&2
     fail "lean fixture $name nickel stderr not empty"
   fi
-  python3 - "$work/out" "$want_total" "$name" "$gp_repo/golden/$name" <<'PY'
+  python3 - "$work/out" "$want_total" "$name" "$gp_repo/golden/$name" "$spec_dir" <<'PY'
 import json, pathlib, sys
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
 want, name, golden = int(sys.argv[2]), sys.argv[3], pathlib.Path(sys.argv[4])
+committed = pathlib.Path(sys.argv[5])
 files = {f["path"]: f["content"] for f in doc["files"]}
 lean = {p.rsplit("/", 1)[1]: c for p, c in files.items() if f"/lean/{name}/" in p}
-expected = sorted(p.name for p in golden.iterdir() if p.name != "spec-section.golden")
-if sorted(lean) != expected or len(expected) != 2:
-    raise SystemExit(f"{name}: rendered {sorted(lean)}, golden {expected}")
+if len(lean) != 2:
+    raise SystemExit(f"{name}: rendered {sorted(lean)}")
 for fname, content in lean.items():
-    if (golden / fname).read_text(encoding="utf-8") != content:
-        raise SystemExit(f"{name}: {fname} differs from the checked-in render")
+    if not (committed / fname).is_file() or (committed / fname).read_text(encoding="utf-8") != content:
+        raise SystemExit(f"{name}: committed {fname} differs from the render")
 spec = next(c for p, c in files.items() if p.endswith(f"SPEC-{name}.md"))
 section = spec[spec.index("## Lean spec"):spec.index("## File owners")].rstrip() + "\n"
 if (golden / "spec-section.golden").read_text(encoding="utf-8") != section:
@@ -1744,8 +1750,21 @@ if any(ord(c) > 127 for c in text.split("```", 1)[1].split("```", 1)[0]):
 PY
 }
 
-gp_lean_export bridle "$gp_repo/bridle/pack.ncl" 432
-gp_lean_export payload "$gp_repo/payload/pack.ncl" 3335
+gp_lean_export bridle "$gp_repo/bridle/pack.ncl" 432 "$bezel_root/spec"
+gp_lean_export payload "$gp_repo/payload/pack.ncl" 3335 "$gp_repo/payload"
+
+# The symbols fixture's render is what the judge check hands to Lean.
+if ! "$nickel" export --format json "$gp_repo/positive/symbols/pack.ncl" >"$work/out" 2>"$work/out.err"; then
+  cat "$work/out.err" >&2
+  fail "symbols fixture export failed"
+fi
+python3 - "$work/out" "$gp_repo/golden/symbols/small_frozen.lean" <<'PY'
+import json, pathlib, sys
+files = {f["path"]: f["content"] for f in json.load(open(sys.argv[1], encoding="utf-8"))["files"]}
+frozen = next(c for p, c in files.items() if p.endswith("small_frozen.lean"))
+if pathlib.Path(sys.argv[2]).read_text(encoding="utf-8") != frozen:
+    raise SystemExit("symbols: the frozen module differs from the checked-in render")
+PY
 
 # Every negative is one change to one of these, so each base must export.
 for dir in small symbols tie-hash-owned record-valid record-field-bool; do
@@ -1864,7 +1883,7 @@ example-exists-word|EXAMPLE_SHAPE|example X1 begins
 example-quantifier-in-parens|EXAMPLE_SHAPE|example X1 begins
 says-one-word|SAYS_MISSING|P1 has no sentence
 says-two-marks|SAYS_MISSING|P1 has no sentence
-says-invisible-letters|SAYS_MISSING|P1 has no sentence
+says-invisible-letters|TYPE_SHAPE|laws[0].says: must not hold invisible characters
 why-joined-zwj|TYPE_SHAPE|prose_only[0].why: must not hold Unicode format characters
 law-comment-tag-char|TYPE_SHAPE|laws[0].lean: must not hold Unicode format characters
 says-tag-chars|TYPE_SHAPE|laws[0].says: must not hold Unicode format characters
@@ -1878,7 +1897,7 @@ law-prepend-quote|TYPE_SHAPE|laws[0].lean: only printable ASCII without the doub
 says-crlf|TYPE_SHAPE|laws[0].says: must be one line
 law-carriage-return|TYPE_SHAPE|laws[0].lean: only printable ASCII without the double quote
 says-joined-code-fence|TYPE_SHAPE|laws[0].says: must be one line
-says-variation-selector|TYPE_SHAPE|laws[0].says: must not hold variation selectors
+says-variation-selector|TYPE_SHAPE|laws[0].says: must not hold invisible characters
 corpus-out-joined-slash|TYPE_SHAPE|corpus.out: expected a relative path
 corpus-out-non-ascii|TYPE_SHAPE|corpus.out: expected a relative path
 example-float-exponent|SPEC_FLOAT|example X1 lean uses Float
@@ -1889,6 +1908,13 @@ list-max-zero-through-field|TYPE_SHAPE|corpus.list_max: must be at least 1
 law-plain-quote|TYPE_SHAPE|laws[0].lean: only printable ASCII without the double quote
 law-float-signed-exponent|SPEC_FLOAT|law P1 lean uses Float
 unreached-reason-not-string|TYPE_SHAPE|unreached.combine.Idle: expected string
+says-joined-ignorable|TYPE_SHAPE|laws[0].says: must not hold invisible characters
+says-html-comment|TYPE_SHAPE|laws[0].says: must not hold comment markers
+why-percent-comment|TYPE_SHAPE|prose_only[0].why: must not hold comment markers
+why-next-line|TYPE_SHAPE|prose_only[0].why: must be one line
+law-greek-letter|TYPE_SHAPE|laws[0].lean: only printable ASCII without the double quote
+law-cyrillic-letter|TYPE_SHAPE|laws[0].lean: only printable ASCII without the double quote
+helper-glued-lambda|HELPER_UNFROZEN|must be exactly one `def cat`
 ROWS
 # a negative directory without a row would never run
 [[ "$gp_negatives" -eq "$(find "$gp_repo/negative" -mindepth 1 -maxdepth 1 -type d | wc -l)" ]] \
@@ -1921,44 +1947,5 @@ PY
 
 python3 "$gp_repo/mutate_lean_spec_shape.py" \
   || fail "lean_spec shape mutation test failed"
-
-# ---------- goal-pack G3: lean-sync and statements.lean ----------
-# The law no longer renders statements files. The committed ones remain the
-# inputs lean-sync checks, until the judge replaces lean-sync.
-run_lean_sync() {
-  local out=$1
-  local want=$2
-  shift 2
-  set +e
-  "$nu" --no-config-file "$skills/goal-pack/lean-sync.nu" "$@" >"$out" 2>"$out.err"
-  local rc=$?
-  set -e
-  if [[ -s "$out.err" ]]; then
-    cat "$out.err" >&2
-    fail "lean-sync stderr not empty"
-  fi
-  if [[ "$want" == "0" ]]; then
-    [[ "$rc" -eq 0 ]] || fail "lean-sync expected exit 0, got $rc: $(cat "$out")"
-    expect "$out" true lean-sync 0
-  else
-    [[ "$rc" -eq 2 ]] || fail "lean-sync expected exit 2, got $rc: $(cat "$out")"
-    expect "$out" false lean-sync 2
-  fi
-}
-
-bridle_stmt="$bezel_root/spec/bridle_verdict.statements.lean"
-bridle_spec="$bezel_root/spec/bridle_verdict.lean"
-payload_stmt="$gp_repo/payload/statements.lean"
-payload_spec="$bezel_root/tests/goal-pack/payload/demo_payload.lean"
-[[ -f "$bridle_stmt" ]] || fail "missing $bridle_stmt"
-[[ -f "$payload_stmt" && -f "$payload_spec" ]] || fail "missing payload statements or spec"
-
-run_lean_sync "$work/out" 0 "$bridle_stmt" "$bridle_spec"
-run_lean_sync "$work/out" 0 "$payload_stmt" "$payload_spec"
-
-bash "$gp_repo/lean-sync/run-lean-sync-plants.sh" \
-  || fail "lean-sync plants failed"
-bash "$gp_repo/lean-sync/run-r4-cases.sh" \
-  || fail "lean-sync R4 cases failed"
 
 echo "check-skill-cli: ok"

@@ -1,0 +1,56 @@
+{
+  "cap": 100000,
+  "examples": [
+    "two_a_tags_pass",
+    "empty_scores_pass",
+    "empty_combine_unset",
+    "later_day_is_active"
+  ],
+  "expect_map": {
+    "Fail": "fail",
+    "Gap": "gap",
+    "Idle": "idle",
+    "Pass": "pass",
+    "Skip": "skip",
+    "Unset": "unset"
+  },
+  "functions": [
+    "score",
+    "combine",
+    "active"
+  ],
+  "helpers": [
+    "any_fail",
+    "all_ok",
+    "rank",
+    "cat"
+  ],
+  "laws": [
+    "fail_dominates",
+    "pass_needs_all",
+    "order_irrelevant",
+    "more_tags_never_better",
+    "invalid_span_covers_nothing"
+  ],
+  "list_max": 4,
+  "namespace": "DemoPayload",
+  "nat_max": 30,
+  "records": [],
+  "spec": "tests/goal-pack/payload/demo_payload.lean",
+  "types": [
+    "Row",
+    "Span",
+    "Tag"
+  ],
+  "unreached": {
+    "combine": {
+      "Idle": "No combine path produces Idle.",
+      "Skip": "No combine path produces Skip."
+    },
+    "score": {
+      "Idle": "No score path produces Idle.",
+      "Skip": "No score path produces Skip.",
+      "Unset": "An empty list scores Pass, because every tag of an empty list is A; law P4 depends on it."
+    }
+  }
+}

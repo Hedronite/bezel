@@ -15,6 +15,8 @@ exported as a record of files. The skill ships the law; you write the intent.
 ```
 <skill>/law.ncl          contracts + renderer (edit only to change the law)
 <skill>/materialize.nu   runs nickel export, checks paths, writes files
+<skill>/judge.sh         checks a writer's Lean module against a lean_spec
+<skill>/Judge.lean       the judge program judge.sh runs
 <pack>/intent.ncl        plain data: product, slug, roles, steps, prose
 <pack>/org-overlay.ncl   optional: org-level rules (build, merge, forbidden)
 <pack>/pack.ncl          ((import "<skill>/law.ncl") & (import "./org-overlay.ncl") & (import "./intent.ncl")).out
@@ -69,18 +71,6 @@ If `nickel` cannot be invoked at all (bad `--nickel`, unset `$NICKEL_BIN`,
 and no `nickel` on `PATH`), the run prints
 `{ ok: false, command: "materialize", exit: 127, data: null, error: "..." }`,
 writes nothing, and still exits the process `0` with empty stderr.
-
-```bash
-nu lean-sync.nu <statements.lean> <spec.lean>
-```
-
-`lean-sync.nu` checks a committed `statements.lean` (types, frozen helpers and
-law theorem headers through the conclusion) against a product Lean file. The
-law no longer renders `statements.lean`, so this serves only files already
-committed, until the Lean judge replaces it. It prints
-`{ ok, command, exit, data, error }` and, unlike `materialize.nu`, exits the
-process non-zero on any refusal (`exit` 2). Callers that gate CI on `$?` must
-use this script, not the envelope alone.
 
 ## Intent
 
@@ -183,10 +173,11 @@ text may also not hold block comments, code fences, `#` commands, `where`,
 `sorry`, `Float` or a decimal or exponent literal such as `0.5` or `1e5`.
 
 Sentences and other one-line texts may not hold line breaks, code fences,
-Unicode format characters or variation selectors. Paths hold only ASCII
-letters, digits and `_ . / # @ + = , : ~ -`. The checks that a law mentions a function and that
-an example is closed are early refusals from the text; the judge decides them
-from the compiled module. The name check on laws and examples is an early gate, not
+Unicode format characters, other invisible (default-ignorable) code points, or
+the comment markers `<!--` and `%%`. Paths hold only ASCII letters, digits and
+`_ . / # @ + = , : ~ -`. The checks that a law mentions a function and that an
+example is closed are early refusals from the text; the judge decides both from
+the compiled module. The name check on laws and examples is an early gate, not
 Lean's scoping: it knows a short list of `Init` names (write others qualified,
 such as `Nat.sqrt`), and the frozen module compiling is the exact check.
 
@@ -202,7 +193,7 @@ under `foundry/<product>/lean/<slug>/`. For `repo_path` `spec/demo.lean`:
 | Rendered file | Copied to | Content |
 |---|---|---|
 | `demo_frozen.lean` | `spec/demo_frozen.lean` | types, `Sig_<fn>`, helpers, `Law_<name>` and `Example_<name>`, each taking all functions in declared order |
-| `demo.judge.json` | `spec/demo.judge.json` | spec name, bounds, cap, `expect_map`, `unreached`, and `corpus_sha256` when pinned |
+| `demo.judge.json` | `spec/demo.judge.json` | spec name, bounds, cap, `expect_map`, `unreached`, `corpus_sha256` when pinned, and the names of the namespace, types, records, helpers, functions, laws and examples |
 
 The writer never edits either. The writer's `spec/demo.lean` imports only the
 frozen module, defines the functions in the namespace, and proves
@@ -221,7 +212,75 @@ including well-founded recursion. In the writer's module:
 - prove examples over well-founded functions with `decide +kernel` or `simp`;
   `rfl` and `decide` do not unfold them.
 
-Fixture packs under `tests/goal-pack/` exercise the contracts in CI.
+No writer module may declare a name with a part that starts with a reserved
+prefix, import anything but the frozen module (and the implicit `Init`), or use
+`implemented_by`, `extern`, `csimp`, `export` or `initialize`.
+
+## The judge
+
+```bash
+bash judge.sh <stem>_frozen.lean <stem>.lean <stem>.judge.json <corpus.json>
+bash judge.sh --write <out.json> <stem>_frozen.lean <stem>.lean <stem>.judge.json
+```
+
+It needs `lean` (the pinned toolchain) and `perl` on `PATH`. A pass is exit 0
+and a last line of `JUDGE_OK` (`JUDGE_WROTE` with `--write`). Refusals are
+`REFUSE CODE: detail` lines and exit 1; a usage error is exit 2.
+
+What it does:
+
+1. Copies itself to a private directory, snapshots every input, builds the
+   frozen module, then builds the writer module. Writer code runs only here.
+2. Rebuilds the frozen module from the snapshot and reads the writer's `.olean`
+   as data. The writer module is never imported.
+3. Checks the compiled frozen module: it declares only what `judge.json` names
+   and what Lean generates for those, with no axiom, instance or attribute of
+   its own, and no command that refers to a name outside a declaration (`seal`,
+   `attribute`, `export`). Every law uses a function under test, and every
+   example is `=` or `≠` between an application of one and a term that applies
+   none.
+4. Replays the writer's constants through the kernel on top of the frozen
+   module, then decides everything from that checked environment: each function
+   has its signature, each law and example has a theorem of exactly that name
+   and statement, and no theorem rests on an axiom beyond `propext`,
+   `Classical.choice` and `Quot.sound`.
+5. Computes the corpus by kernel reduction over the bounded domain, checks
+   output coverage, and compares the result with the pin and the committed file.
+
+`corpus.sha256` is the pack's. Without it the judge refuses `CORPUS_UNPINNED`.
+To pin a new corpus: generate it with `--write`, have QA review it, put its
+sha256 (the judge prints it) in the intent, and render again. A new Lean version
+changes the bytes and needs a new pin. `JUDGE_TIMEOUT` (seconds, default 600)
+bounds the writer build and the judge step.
+
+| Codes | Meaning |
+|---|---|
+| `FROZEN_BAD` `FROZEN_IMPORTS` `FROZEN_MISSING` `FROZEN_EXTRA_DECL` `FROZEN_AXIOM` `FROZEN_ATTRIBUTE` `FROZEN_TOPLEVEL_REF` | the frozen module is not what the data file describes |
+| `LAW_NO_FUNCTION` `EXAMPLE_SHAPE` | a law or example says nothing about the functions |
+| `JUDGE_DATA` | `judge.json` has an unknown key, a blank reason or a malformed pin |
+| `SOURCE_TAMPERED` `WRITER_COMPILE_FAILED` `WRITER_NO_OLEAN` `EXTRA_OUTPUT` | the writer build changed an input, failed, or left something else |
+| `WRITER_MODULE_SYSTEM` `FROZEN_NOT_IMPORTED` `IMPORT_FORBIDDEN` `ATTR_FORBIDDEN` `OLEAN_MALFORMED` `DUPLICATE_DECL` `RESERVED_NAME` `KERNEL_REPLAY` | the writer module is not acceptable, or the kernel rejects it |
+| `FN_MISSING` `FN_NOT_DEFINITION` `FN_TYPE_MISMATCH` `THEOREM_MISSING` `NOT_A_THEOREM` `LAW_TYPE_MISMATCH` `AXIOM` | a function or proof is missing, different, or rests on an axiom |
+| `DOMAIN_UNSUPPORTED` `DOMAIN_TOO_LARGE` | records, recursive and empty types are not enumerated; the domain exceeds `cap` |
+| `CORPUS_STUCK` `CORPUS_EVAL_FAILED` | the kernel cannot reduce a result |
+| `OUTPUT_UNREACHED` `UNREACHED_APPEARS` `UNREACHED_UNKNOWN` `EXPECT_MAP_UNKNOWN` `EXPECT_MAP_PARTIAL` `EXPECT_MAP_NOT_INJECTIVE` | coverage or the result mapping is wrong |
+| `CORPUS_UNPINNED` `CORPUS_PIN_MISMATCH` `CORPUS_MISSING` `CORPUS_DRIFT` | the corpus is not the pinned, committed one |
+| `JUDGE_TIMEOUT` `JUDGE_CRASHED` `JUDGE_NO_VERDICT` `JUDGE_ERROR` | the judge did not reach a verdict |
+
+Limits, accepted by design:
+
+- The frozen module is trusted as rendered; compare it with the pack render.
+- Writer code runs while its module is compiled, with no sandbox. Read a writer
+  spec for elaboration-time commands before building it on a host that matters.
+- On a new spec, a function that matches only the example inputs can pass; the
+  reviewed corpus pin is the control.
+- Coverage says nothing about `Nat` or `List` results.
+- A hand-forged `.olean` can drop an attribute entry; the corpus comes from
+  kernel terms, so attribute refusal is hygiene.
+
+Fixture packs under `tests/goal-pack/` exercise the contracts in CI, and
+`tests/goal-pack/judge/rows.py` holds the judge's attack rows and the sweep that
+disables each check in turn.
 
 ## Overlay model (Tier 2)
 

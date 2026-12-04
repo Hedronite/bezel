@@ -47,7 +47,7 @@ done
 for tree in "$canonical" "${copies[@]}"; do
   for f in phantom/SKILL.md phantom/phantom.nu lapis/SKILL.md lapis/lapis.nu \
     tops-verify/SKILL.md sirius/SKILL.md sirius/sirius.nu sirius/fixtures/stub-sirius.sh sirius/contract/run.nu \
-    goal-pack/lean-sync.nu; do
+    goal-pack/judge.sh goal-pack/Judge.lean; do
     if [[ -L $tree/$f || ! -f $tree/$f ]]; then
       skill_fail "missing or linked $tree/$f"
     fi

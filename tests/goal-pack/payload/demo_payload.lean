@@ -1,42 +1,8 @@
+import demo_payload_frozen
+
+/-! Writer module of the payload fixture. See `demo_payload_frozen.lean`. -/
+
 namespace DemoPayload
-
-inductive Tag where
-  | A
-  | B
-  | C
-  | D
-  | E
-  deriving DecidableEq
-
-inductive Row where
-  | Pass
-  | Fail
-  | Gap
-  | Skip
-  | Idle
-  | Unset
-  deriving DecidableEq
-
-inductive Span where
-  | Invalid
-  | Valid (day : Nat)
-  deriving DecidableEq
-
-def rank : Row → Nat
-  | .Pass => 0
-  | .Unset => 1
-  | .Idle => 2
-  | .Skip => 3
-  | .Gap => 4
-  | .Fail => 5
-
-def all_ok (xs : List Tag) : Bool :=
-  xs.all fun t => decide (t == Tag.A)
-
-def any_fail (xs : List Tag) : Bool :=
-  match xs with
-  | [] => false
-  | t :: rest => (t == Tag.D) || any_fail rest
 
 def scoreNat (xs : List Tag) : Nat :=
   if any_fail xs then 5
@@ -57,8 +23,6 @@ def combine (xs : List Tag) (missed : Bool) : Row :=
   else if xs.isEmpty then Row.Unset
   else if all_ok xs then Row.Pass
   else Row.Gap
-
-def cat (a b : List Tag) : List Tag := a ++ b
 
 def active (e : Span) (today : Nat) : Bool :=
   match e with
@@ -83,29 +47,29 @@ private theorem isEmpty_append_eq (a b : List Tag) :
   | nil => cases b <;> simp
   | cons t as ih => cases b <;> simp [ih]
 
-theorem fail_dominates (xs : List Tag) (h : any_fail xs = true) :
-    score xs = Row.Fail := by
+theorem fail_dominates : Law_fail_dominates score combine active := by
+  intro xs h
   simp [score, scoreNat, h]
 
-theorem pass_needs_all (xs : List Tag) (missed : Bool)
-    (h : combine xs missed = Row.Pass) :
-    all_ok xs = true ∧ missed = false := by
+theorem pass_needs_all : Law_pass_needs_all score combine active := by
+  intro xs missed h
   unfold combine at h
   by_cases hf : any_fail xs
   · simp [hf] at h
   · by_cases hm : missed
     · simp [hf, hm] at h
     · by_cases he : xs.isEmpty
-      · simp [hf, hm, he, all_ok] at h
+      · simp [hf, hm, he] at h
       · by_cases ha : all_ok xs
-        · exact ⟨ha, Bool.eq_false_of_ne_true hm⟩
+        · refine ⟨?_, ha, Bool.eq_false_of_ne_true hm⟩
+          intro hn
+          simp [hn] at he
         · simp [hf, hm, he, ha] at h
 
-theorem order_irrelevant (a b : List Tag) :
-    combine (cat a b) false = combine (cat b a) false := by
+theorem order_irrelevant : Law_order_irrelevant score combine active := by
+  intro a b
   unfold combine cat
-  simp only [false_or, Bool.false_eq_true, false_and, any_fail_append, all_ok_append, Bool.or_comm,
-    Bool.and_comm, isEmpty_append_eq]
+  simp only [any_fail_append, all_ok_append, Bool.or_comm, Bool.and_comm, isEmpty_append_eq]
 
 private theorem any_fail_cons (t : Tag) (xs : List Tag) :
     any_fail (t :: xs) = ((t == Tag.D) || any_fail xs) := by simp [any_fail]
@@ -126,17 +90,23 @@ private theorem rank_eq_scoreNat (xs : List Tag) : rank (score xs) = scoreNat xs
   unfold score scoreNat rank
   by_cases h5 : any_fail xs <;> by_cases ha : all_ok xs <;> by_cases he : xs.isEmpty <;> simp [h5, ha, he]
 
-theorem more_tags_never_better (t : Tag) (xs : List Tag) :
-    rank (score xs) ≤ rank (score (t :: xs)) := by
+theorem more_tags_never_better : Law_more_tags_never_better score combine active := by
+  intro t xs
   rw [rank_eq_scoreNat, rank_eq_scoreNat]
   exact scoreNat_mono t xs
 
-theorem invalid_span_covers_nothing (e : Span) (today : Nat)
-    (h : active e today = true) :
-    ∃ d, e = Span.Valid d ∧ today < d := by
+theorem invalid_span_covers_nothing : Law_invalid_span_covers_nothing score combine active := by
+  intro e today h
   match e with
   | .Valid d =>
-    refine ⟨d, rfl, ?lt⟩
+    refine ⟨d, rfl, ?_⟩
     simpa [active] using h
   | .Invalid =>
     simp [active] at h
+
+theorem two_a_tags_pass : Example_two_a_tags_pass score combine active := by exact rfl
+theorem empty_scores_pass : Example_empty_scores_pass score combine active := by exact rfl
+theorem empty_combine_unset : Example_empty_combine_unset score combine active := by exact rfl
+theorem later_day_is_active : Example_later_day_is_active score combine active := by exact rfl
+
+end DemoPayload

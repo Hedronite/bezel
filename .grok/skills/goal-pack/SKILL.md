@@ -170,9 +170,21 @@ Records are closed: an unknown field is `TYPE_SHAPE`.
 | `corpus.unreached` | optional. Per function, each constructor (or `"true"` / `"false"`) that never appears, with a reason |
 | `corpus.sha256` | optional pin of the reviewed corpus. Without it the judge refuses, except when writing a first corpus for review |
 
-Lean text may not hold block comments, string literals, code fences, `#`
-commands, `where`, `sorry` or `Float`. Lean text and sentences may not hold
-Unicode format characters. The checks that a law mentions a function and that
+Lean text (laws, examples, helpers) is an allowlist: printable ASCII except
+the double quote, newline, and these symbols:
+
+```text
+∀ ∃ → ← ↔ ↦ λ ∧ ∨ ¬ ≠ ≤ ≥ ∈ ∉ ⊆ ⟨ ⟩ · × ∘
+```
+
+Everything else is refused, including tabs, carriage returns, other Unicode
+letters and subscript digits. Add a symbol to the law when one is needed. Lean
+text may also not hold block comments, code fences, `#` commands, `where`,
+`sorry`, `Float` or a decimal or exponent literal such as `0.5` or `1e5`.
+
+Sentences and other one-line texts may not hold line breaks, code fences,
+Unicode format characters or variation selectors. Paths hold only ASCII
+letters, digits and `_ . / # @ + = , : ~ -`. The checks that a law mentions a function and that
 an example is closed are early refusals from the text; the judge decides them
 from the compiled module. The name check on laws and examples is an early gate, not
 Lean's scoping: it knows a short list of `Init` names (write others qualified,
@@ -282,7 +294,7 @@ The same monotone rule holds for the other knobs: `fence_max` may tighten
 | `NAME_COLLISION` | a function, helper, type, law, example, argument or constructor name is declared twice |
 | `NAME_RESERVED` | a name is a Lean keyword, a built-in type, or has a reserved prefix |
 | `TYPE_UNKNOWN` | a `lean_spec` function, helper or field names an unknown type |
-| `SPEC_FLOAT` | a `lean_spec` type or any Lean text uses float |
+| `SPEC_FLOAT` | a `lean_spec` type or any Lean text uses float, including a decimal or exponent literal |
 | `DOMAIN_TOO_LARGE` | the `lean_spec` corpus size Nickel computes exceeds `cap` |
 | `TIE_MISSING` | `lean_spec.ties` is empty, or a tie names no function |
 | `SPEC_UNOWNED` | no step `paths` entry covers `repo_path`, `corpus.out`, or a tie's `test` file path (a `#test` suffix is stripped for ownership) |

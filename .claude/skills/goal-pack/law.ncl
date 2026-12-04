@@ -75,7 +75,7 @@ let set_of = fun arr =>
   std.record.from_array (std.array.map (fun x => { field = x, value = true }) arr) in
 let in_set = fun set x => std.record.has_field x set in
 let LEAN_IDENT = "^[A-Za-z_][A-Za-z0-9_']*$" in
-let LEAN_TOKEN = "--[^\\n]*|[0-9][0-9A-Za-z_]*|\\.?[\\p{L}_][\\p{L}\\p{N}_']*(\\.[\\p{L}_][\\p{L}\\p{N}_']*)*|:=|=>|\\|\\||&&|::|\\S" in
+let LEAN_TOKEN = "--[^\\n]*|[0-9][0-9_]*\\.[0-9]*([eE][+-]?[0-9]+)?|[0-9][0-9_]*[eE][+-]?[0-9]+|[0-9][0-9A-Za-z_]*|\\.?[\\p{L}_][\\p{L}\\p{N}_']*(\\.[\\p{L}_][\\p{L}\\p{N}_']*)*|:=|=>|\\|\\||&&|::|\\S" in
 let LEAN_UNSAFE = "/-|-/|\"|```|#[A-Za-z]" in
 let LEAN_COMMANDS = ["def", "theorem", "lemma", "axiom", "opaque", "instance", "structure",
   "inductive", "class", "abbrev", "example", "namespace", "end", "section", "open",
@@ -88,6 +88,8 @@ let LEAN_COMMAND_SET = set_of LEAN_COMMANDS in
 # regexes used per token are applied once, so Nickel compiles each once
 let find_tokens = std.string.find_all LEAN_TOKEN in
 let is_comment = std.string.is_match "^--" in
+let is_decimal = std.string.is_match
+  "^[0-9][0-9_]*(\\.[0-9]*([eE][+-]?[0-9]+)?|[eE][+-]?[0-9]+)$" in
 let is_float_word = std.string.is_match "^\\.?[\\p{L}_].*(Float|F32)|^\\.?(Float|F32)" in
 let is_lean_name = std.string.is_match "^[\\p{L}_]" in
 let is_dot_name = std.string.is_match "^\\.[\\p{L}_]" in
@@ -102,16 +104,30 @@ let has_letter = std.string.is_match "[\\p{L}--[\\x{115F}\\x{1160}\\x{3164}\\x{F
 let is_sentence = fun s =>
   std.array.length (std.array.filter (fun w => has_letter w.matched) (find_words s)) >= 2 in
 let shape_err = fun path detail => "TYPE_SHAPE: %{path}: %{detail}" in
-# Unicode format characters (bidi controls, zero width) make the page read
-# differently from what is parsed
-let has_format = std.string.is_match "\\p{Cf}" in
+# Nickel drops a regex match that starts or ends inside a grapheme cluster, and
+# contains, split and find_all do the same. A test that author text holds no X
+# is therefore sound only anchored at both ends: every code point is in a class.
+# Format characters (bidi controls, zero width, tag characters) and variation
+# selectors make a page read differently from what is parsed.
+let no_format = std.string.is_match "^[^\\p{Cf}]*$" in
+let no_selector = std.string.is_match "^[^\\p{Variation_Selector}]*$" in
+let no_line_break = std.string.is_match
+  "^[^\\n\\r\\x{b}\\x{c}\\x{85}\\x{2028}\\x{2029}]*$" in
+let no_code_fence = std.string.is_match "^(?:`{0,2}[^`])*`{0,2}$" in
+# all Lean text: printable ASCII except the double quote, newline, and these
+# symbols. With nothing else, each code point is its own grapheme, so the token
+# checks below see every character.
+let lean_allowed = std.string.is_match
+  "^[\\x{20}\\x{21}\\x{23}-\\x{7e}\\n∀∃→←↔↦λ∧∨¬≠≤≥∈∉⊆⟨⟩·×∘]*$" in
+let path_allowed = std.string.is_match "^[A-Za-z0-9_./#@+=,:~-]*$" in
 let FORMAT_CHARS = "must not hold Unicode format characters" in
 let shape_text = fun path v =>
   if std.typeof v != 'String then [shape_err path "expected string"]
   else if is_blank v then [shape_err path "must not be empty"]
-  else if std.string.contains "\n" v || std.string.contains "\r" v || std.string.contains "```" v then
+  else if !(no_line_break v) || !(no_code_fence v) then
     [shape_err path "must be one line without a code fence"]
-  else if has_format v then [shape_err path FORMAT_CHARS]
+  else if !(no_format v) then [shape_err path FORMAT_CHARS]
+  else if !(no_selector v) then [shape_err path "must not hold variation selectors"]
   else [] in
 # A sentence may be blank here, and `says` absent: SAYS_MISSING, reported later.
 let shape_says = fun path v =>
@@ -126,7 +142,7 @@ let shape_id = shape_match "^[A-Za-z][A-Za-z0-9_-]*$" "an id" in
 let shape_sha256 = shape_match "^[0-9a-f]{64}$" "64 lower-case hex digits" in
 let shape_path = fun path v =>
   if std.typeof v != 'String || is_blank v then [shape_err path "expected a relative path"]
-  else if std.string.is_match "\\s" v || std.string.is_match "^[/~]" v
+  else if !(path_allowed v) || std.string.is_match "\\s" v || std.string.is_match "^[/~]" v
     || std.string.is_match "/$" v || std.string.is_match "(^|/)\\.\\.?(/|$)" v then
     [shape_err path "expected a relative path without spaces, '.' or '..' parts"]
   else [] in
@@ -146,9 +162,12 @@ let shape_int = fun lo hi path v =>
 # nothing in lean text may comment out, quote or run something past its end
 let shape_lean_text = fun path v =>
   if std.typeof v != 'String then [shape_err path "expected string"]
+  else if !(no_format v) then [shape_err path FORMAT_CHARS]
+  else if !(lean_allowed v) then
+    [shape_err path "only printable ASCII without the double quote, newlines and the listed Lean symbols are allowed"]
   else if std.string.is_match LEAN_UNSAFE v then
+    # sound only after the allowlist above
     [shape_err path "block comments, string literals, code fences and # commands are not allowed"]
-  else if has_format v then [shape_err path FORMAT_CHARS]
   else [] in
 let shape_obj = fun path required removed spec v =>
   if std.typeof v != 'Record then [shape_err path "expected record"]
@@ -507,7 +526,9 @@ let lean_frozen_violations = fun ls =>
   let has_body = fun h => std.record.has_field "lean" h && !(is_blank h.lean) in
   let frozen = std.array.filter has_body helpers in
   let float_errors = fun what toks =>
-    if std.array.any is_float_word toks then ["SPEC_FLOAT: %{what} lean uses Float"] else [] in
+    if std.array.any is_float_word toks || std.array.any is_decimal toks then
+      ["SPEC_FLOAT: %{what} lean uses Float"]
+    else [] in
   let helper_errors = std.array.flat_map (fun h =>
     if !(has_body h) then ["HELPER_UNFROZEN: helper '%{h.name}' has no lean body"]
     else

@@ -7,6 +7,9 @@ mutant must give exactly the codes expected of it, with no hang and no
 NICKEL_ERROR. A mutant may be accepted only if it matches one ACCEPTED row
 below, and then its render must change (or stay equal) exactly as the row says.
 A row that matches nothing fails the run.
+
+A second pass appends text hazards to every string value: joined and invisible
+characters must be refused, wherever they are.
 """
 
 from __future__ import annotations
@@ -60,10 +63,11 @@ EXPECTED = [
     ("", r"prose_only\[\d+\]\.why", {"empty", "blank"}, "SAYS_MISSING"),
     ("", r"examples", {"drop", "empty"}, "EXAMPLE_MISSING"),
     ("", r"examples\[\d+\]", DROP, "EXAMPLE_MISSING"),
-    ("", r"laws\[\d+\]\.lean", {"empty", "blank"}, f"LAW_UNQUANTIFIED {NO_FN}"),
+    # a blank mutant holds a tab, which Lean text may not: that is TYPE_SHAPE
+    ("", r"laws\[\d+\]\.lean", {"empty"}, f"LAW_UNQUANTIFIED {NO_FN}"),
     ("", r"helpers", {"drop", "empty"}, HELPER),
     ("", r"helpers\[\d+\]", DROP, HELPER),
-    ("", r"helpers\[\d+\]\.lean", EMPTIED, HELPER),
+    ("", r"helpers\[\d+\]\.lean", {"drop", "empty"}, HELPER),
     ("", r"ties", {"empty"}, "TIE_MISSING"),
     ("bridle", r"ties\[0\]", DROP, "TIE_MISSING"),
     ("payload", r"fns\[[01]\]", DROP, f"{HELPER} {NO_FN} TIE_MISSING {UNREACHED}"),
@@ -155,6 +159,45 @@ def mutants(spec: Any) -> Iterator[tuple[str, str, Any]]:
             yield where, "frac", mutated(spec, parts, node + 0.5)
 
 
+# Text hazards, appended to every string value. Nickel drops a match that starts
+# or ends inside a grapheme cluster, so several are joined on purpose.
+HAZARDS = {
+    "zwj": "a\u200d",
+    "tag": "\U000e0041",
+    "crlf": "\r\nx",
+    "selector": "x\ufe0f",
+    "joined-fence": " ```\u0301",
+    "joined-quote": ' "\u0301',
+    "prepend-quote": ' \u0d4e"',
+    "combining": "\u0301",
+}
+# free prose may quote and may carry accents
+PROSE_ALLOWS = {"joined-quote", "prepend-quote", "combining"}
+PROSE = r"(laws|examples|prose_only)\[\d+\]\.says|prose_only\[\d+\]\.why|" \
+    r"corpus\.(expect_map\.\w+|unreached\.\w+\.\w+)|ties\[\d+\]\.(impl|repo)"
+TYPE_NAMES = r"fns\[\d+\]\.(returns|args\[\d+\]\.type)|types\.\w+\.\w+\.\w+|records\.\w+\.\w+"
+
+
+def hazard_want(fixture: str, where: str, hazard: str) -> set[str] | None:
+    """The exact codes a hazard must draw, or None when it is legitimate text."""
+    if hazard in PROSE_ALLOWS:
+        if re.fullmatch(PROSE, where):
+            return None
+        if re.fullmatch(TYPE_NAMES, where):
+            # an unknown return type also orphans that function's unreached rows
+            if fixture == "payload" and re.fullmatch(r"fns\[[01]\]\.returns", where):
+                return {"TYPE_UNKNOWN", "UNREACHED_UNKNOWN"}
+            return {"TYPE_UNKNOWN"}
+    return {"TYPE_SHAPE"}
+
+
+def hazards(spec: Any) -> Iterator[tuple[str, str, Any]]:
+    for parts, node in iter_nodes([], spec):
+        if isinstance(node, str):
+            for name, text in HAZARDS.items():
+                yield path_str(parts), name, mutated(spec, parts, node + text)
+
+
 def pack_text(repo: Path, intent: Path, mutant: Path) -> str:
     law = repo / ".agents/skills/goal-pack/law.ncl"
     return (
@@ -230,6 +273,23 @@ def main() -> int:
                 results = list(pool.map(
                     lambda c: export(nickel, sub, repo, intent, c[0] + 1, c[1][2], timeout),
                     enumerate(cases)))
+            dirty = list(hazards(spec))
+            hazard_dir = work / f"{fixture}-hazards"
+            hazard_dir.mkdir()
+            with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
+                found = list(pool.map(
+                    lambda c: export(nickel, hazard_dir, repo, intent, c[0], c[1][2], timeout),
+                    enumerate(dirty)))
+            for (where, name, _), (accepted, detail) in zip(dirty, found):
+                total += 1
+                seen["hazard"] += 1
+                want = hazard_want(fixture, where, name)
+                got = None if accepted else set(detail.split())
+                if got != want:
+                    failures.append(
+                        f"{fixture}: {where} hazard {name}: expected "
+                        f"{'accepted' if want is None else ' '.join(sorted(want))}, "
+                        f"got {'accepted' if accepted else detail}")
             for (where, kind, _), (accepted, detail) in zip(cases, results):
                 total += 1
                 label = f"{fixture}: {where} {kind}"

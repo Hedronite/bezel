@@ -58,6 +58,11 @@ do
   grep -qF "$code" "$skills/goal-pack/SKILL.md" \
     || fail "goal-pack SKILL.md does not document $code"
 done
+# the skill states the Lean symbol list the law allows
+grep -qF '∀ ∃ → ← ↔ ↦ λ ∧ ∨ ¬ ≠ ≤ ≥ ∈ ∉ ⊆ ⟨ ⟩ · × ∘' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not list the allowed Lean symbols"
+grep -qF '∀∃→←↔↦λ∧∨¬≠≤≥∈∉⊆⟨⟩·×∘]*$' "$skills/goal-pack/law.ncl" \
+  || fail "law.ncl and SKILL.md disagree about the allowed Lean symbols"
 for rule in partial_fixpoint 'decide +kernel' 'String.contains'; do
   grep -qF "$rule" "$skills/goal-pack/SKILL.md" \
     || fail "goal-pack SKILL.md does not state the writer rule about $rule"
@@ -1743,7 +1748,7 @@ gp_lean_export bridle "$gp_repo/bridle/pack.ncl" 432
 gp_lean_export payload "$gp_repo/payload/pack.ncl" 3335
 
 # Every negative is one change to one of these, so each base must export.
-for dir in small tie-hash-owned record-valid record-field-bool; do
+for dir in small symbols tie-hash-owned record-valid record-field-bool; do
   if ! "$nickel" export --format json "$gp_repo/positive/$dir/pack.ncl" >"$work/out" 2>"$work/out.err"; then
     cat "$work/out.err" >&2
     fail "positive $dir export failed"
@@ -1860,6 +1865,30 @@ example-quantifier-in-parens|EXAMPLE_SHAPE|example X1 begins
 says-one-word|SAYS_MISSING|P1 has no sentence
 says-two-marks|SAYS_MISSING|P1 has no sentence
 says-invisible-letters|SAYS_MISSING|P1 has no sentence
+why-joined-zwj|TYPE_SHAPE|prose_only[0].why: must not hold Unicode format characters
+law-comment-tag-char|TYPE_SHAPE|laws[0].lean: must not hold Unicode format characters
+says-tag-chars|TYPE_SHAPE|laws[0].says: must not hold Unicode format characters
+helper-hidden-instance|TYPE_SHAPE|helpers[0].lean: only printable ASCII without the double quote
+law-hidden-sorry|TYPE_SHAPE|laws[0].lean: only printable ASCII without the double quote
+law-hidden-float|TYPE_SHAPE|laws[0].lean: only printable ASCII without the double quote
+law-float-literal|SPEC_FLOAT|law P1 lean uses Float
+law-joined-zwnj|TYPE_SHAPE|laws[0].lean: must not hold Unicode format characters
+says-joined-zwj|TYPE_SHAPE|laws[0].says: must not hold Unicode format characters
+law-prepend-quote|TYPE_SHAPE|laws[0].lean: only printable ASCII without the double quote
+says-crlf|TYPE_SHAPE|laws[0].says: must be one line
+law-carriage-return|TYPE_SHAPE|laws[0].lean: only printable ASCII without the double quote
+says-joined-code-fence|TYPE_SHAPE|laws[0].says: must be one line
+says-variation-selector|TYPE_SHAPE|laws[0].says: must not hold variation selectors
+corpus-out-joined-slash|TYPE_SHAPE|corpus.out: expected a relative path
+corpus-out-non-ascii|TYPE_SHAPE|corpus.out: expected a relative path
+example-float-exponent|SPEC_FLOAT|example X1 lean uses Float
+law-float-trailing-dot|SPEC_FLOAT|law P1 lean uses Float
+float-f32|SPEC_FLOAT|law P1 lean uses Float
+nat-max-zero-through-field|TYPE_SHAPE|corpus.nat_max: must be at least 1
+list-max-zero-through-field|TYPE_SHAPE|corpus.list_max: must be at least 1
+law-plain-quote|TYPE_SHAPE|laws[0].lean: only printable ASCII without the double quote
+law-float-signed-exponent|SPEC_FLOAT|law P1 lean uses Float
+unreached-reason-not-string|TYPE_SHAPE|unreached.combine.Idle: expected string
 ROWS
 # a negative directory without a row would never run
 [[ "$gp_negatives" -eq "$(find "$gp_repo/negative" -mindepth 1 -maxdepth 1 -type d | wc -l)" ]] \

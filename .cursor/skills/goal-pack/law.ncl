@@ -267,8 +267,9 @@ let record_spec_line = fun name def =>
     "- `%{name}` record: %{join ", " ps}" in
 let lean_spec_section = fun ls =>
   let records = if std.record.has_field "records" ls then ls.records else {} in
-  let total = if schemas_shape_ok ls.types records then corpus_total ls else 0 in
-  let type_lines = if std.typeof ls.types == 'Record then
+  let shapes_ok = schemas_shape_ok ls.types records in
+  let total = if shapes_ok then corpus_total ls else 0 in
+  let type_lines = if shapes_ok then
       std.array.map (fun n => type_spec_line n (std.record.get n ls.types)) (std.record.fields ls.types)
     else [] in
   let helper_lines = if std.record.has_field "helpers" ls then
@@ -287,7 +288,7 @@ let lean_spec_section = fun ls =>
     "### Types",
   ]
   @ type_lines
-  @ (if std.typeof records != 'Record' || std.record.fields records == [] then []
+  @ (if !shapes_ok || std.record.fields records == [] then []
      else ["", "### Records"]
        @ std.array.map (fun n => record_spec_line n (std.record.get n records)) (std.record.fields records))
   @ (if helper_lines == [] then [] else ["", "### Frozen helpers"] @ helper_lines)
@@ -309,10 +310,11 @@ let lean_fence_extra = fun ls =>
   "LEAN: lean4 checks %{ls.repo_path} exit 0; statements sync; corpus sync; ties green." in
 let lean_statements = fun ls =>
   let records = if std.record.has_field "records" ls then ls.records else {} in
-  let inductive_blocks = if std.typeof ls.types == 'Record then
+  let shapes_ok = schemas_shape_ok ls.types records in
+  let inductive_blocks = if shapes_ok then
       std.array.map (fun n => render_inductive n (std.record.get n ls.types)) (std.record.fields ls.types)
     else [] in
-  let structure_blocks = if std.typeof records == 'Record then
+  let structure_blocks = if shapes_ok then
       std.array.map (fun n => render_structure n (std.record.get n records)) (std.record.fields records)
     else [] in
   let helper_blocks = if std.record.has_field "helpers" ls then

@@ -73,7 +73,7 @@ main() {
   inputs=("$frozen" "$spec" "$data" "$orig/judge.sh" "$orig/Judge.lean" "$P/judge.sh" "$P/Judge.lean"
     "$P/src/$module.lean" "$P/src/data.json")
   if [ "$mode" = check ]; then
-    [ -f "$corpus" ] || refuse CORPUS_MISSING "$corpus"
+    [ -f "$corpus" ] || refuse CORPUS_MISSING "$corpus (generate a first corpus with --write)"
     cp "$corpus" "$P/src/corpus.json"
     inputs+=("$corpus" "$P/src/corpus.json")
   fi

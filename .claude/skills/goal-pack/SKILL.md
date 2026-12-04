@@ -155,7 +155,7 @@ Records are closed: an unknown field is `TYPE_SHAPE`.
 | `prose_only` | optional. `id`, `says`, `why` |
 | sentences | at least two words with letters: every `says`, every `prose_only` `why` and every `unreached` reason |
 | `corpus.nat_max` | required, and at least 1, when a function argument reaches `Nat` |
-| `corpus.list_max` | at least 1 when a function argument reaches a `List` |
+| `corpus.list_max` | required. `0` when no argument reaches a `List`, at least 1 when one does |
 | `corpus.expect_map` | optional. Result constructor to corpus string: every result constructor, each to a different string |
 | `corpus.unreached` | optional. Per function, each constructor (or `"true"` / `"false"`) that never appears, with a reason |
 | `corpus.sha256` | optional pin of the reviewed corpus. Without it the judge refuses, except when writing a first corpus for review |
@@ -185,7 +185,7 @@ Function, helper, type, law and example names are unique. `Law_`, `Example_`,
 `Sig_`, `Domain_` and `Unreached_` are reserved prefixes. Every lean path must
 appear in some step's `paths`.
 
-With `lean_spec` the law appends rubric rows L1 to L3, a `## Lean spec` section
+With `lean_spec` the law appends rubric rows L1 to L4, a `## Lean spec` section
 on the SPEC (each sentence with its Lean text under it, then a
 `Not machine-checked` list), a `LEAN:` line on the GOAL fence, and two files
 under `foundry/<product>/lean/<slug>/`. For `repo_path` `spec/demo.lean`:
@@ -201,6 +201,10 @@ frozen module, defines the functions in the namespace, and proves
 rendered files with the pack render, and records agree or disagree for every
 sentence and Lean pair.
 
+Row L4, also on the `LEAN:` line, requires the committed `<stem>_frozen.lean`
+and `<stem>.judge.json` to be byte-identical to the rendered files. The judge
+trusts both: a writer who edits them together with the corpus passes it.
+
 ### Writer rules
 
 The corpus is computed by the Lean kernel, which reduces ordinary definitions,
@@ -208,9 +212,22 @@ including well-founded recursion. In the writer's module:
 
 - no `partial_fixpoint`, `while`, `noncomputable` or `String.contains`: the
   kernel cannot reduce them;
-- no step-by-step recursion over large numbers;
-- prove examples over well-founded functions with `decide +kernel` or `simp`;
-  `rfl` and `decide` do not unfold them.
+- no step-by-step recursion over large numbers.
+
+`Example_<name>` is a `def`, so `decide` does not see through its name. Unfold
+it first. This form proves `=` and `≠` examples, over well-founded functions
+too:
+
+```lean
+theorem <name> : Example_<name> <fns> := by
+  unfold Example_<name>
+  decide +kernel
+```
+
+`simp [<fn>]` in place of `decide +kernel` works as well. Over structurally
+recursive functions, plain `decide` after the `unfold` also works, and
+`by exact rfl` alone proves an `=` example. Neither of those two works over a
+well-founded function, and `exact rfl` does not prove `≠`.
 
 No writer module may declare a name with a part that starts with a reserved
 prefix, import anything but the frozen module (and the implicit `Init`), or use
@@ -227,7 +244,9 @@ bash judge.sh --write <out.json> <stem>_frozen.lean <stem>.lean <stem>.judge.jso
 
 It needs `lean` (the pinned toolchain) and `perl` on `PATH`. A pass is exit 0
 and a last line of `JUDGE_OK` (`JUDGE_WROTE` with `--write`). Refusals are
-`REFUSE CODE: detail` lines and exit 1; a usage error is exit 2.
+`REFUSE CODE: detail` lines and exit 1; a usage error is exit 2. Lean errors
+from the writer build name `Writer.lean`: it is a copy of the writer's file, so
+lines and columns match.
 
 What it does:
 
@@ -250,10 +269,21 @@ What it does:
    output coverage, and compares the result with the pin and the committed file.
 
 `corpus.sha256` is the pack's. Without it the judge refuses `CORPUS_UNPINNED`.
-To pin a new corpus: generate it with `--write`, have QA review it, put its
-sha256 (the judge prints it) in the intent, and render again. A new Lean version
-changes the bytes and needs a new pin.
-A first-corpus review states how many cases the sentences, laws and examples leave open.
+A new Lean version changes the corpus bytes and needs a new pin. To pin a new
+corpus:
+
+1. Generate it with `--write`.
+2. Have QA review it. A first-corpus review states how many cases the sentences, laws and examples leave open.
+3. A pin freezes only stated behaviour. While any case is open, add a law or an
+   example, with its sentence, to the intent; render again; copy the two
+   rendered files; prove the new claim; generate again.
+4. When no case is open, put the sha256 the judge prints in `corpus.sha256`,
+   render again, copy the two rendered files, and commit them with the corpus.
+
+Rendering again is an amendment to the pack. `--force` rewrites the pack files,
+CHECKLIST ticks included, and refuses a hub past `awaiting-approval`
+(`PACK_LOCKED`), so the pack owner returns the hub to `awaiting-approval` first
+and ticks finished items again.
 
 `JUDGE_TIMEOUT` (seconds, default 600) bounds the writer build and the judge step.
 
@@ -280,6 +310,11 @@ Limits, accepted by design:
   a pack.
 - Writer code runs while its module is compiled, with no sandbox. Read a writer
   spec for elaboration-time commands before building it on a host that matters.
+  Such code can rewrite the skill's own `judge.sh` and `Judge.lean`: that run is
+  refused (`SOURCE_TAMPERED`), but the next run from the same copy would use the
+  rewritten files. On a host you rely on, run the judge from a fresh copy of the
+  skill directory taken from the repository that ships it, never from an
+  installed tree.
 - On a new spec, a function that matches only the example inputs can pass; the
   reviewed corpus pin is the control.
 - Coverage says nothing about `Nat` or `List` results.

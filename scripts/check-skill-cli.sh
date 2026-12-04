@@ -69,7 +69,9 @@ grep -qF '∀ ∃ → ← ↔ ↦ λ ∧ ∨ ¬ ≠ ≤ ≥ ∈ ∉ ⊆ ⟨ ⟩ 
   || fail "goal-pack SKILL.md does not list the allowed Lean symbols"
 grep -qF '∀∃→←↔↦λ∧∨¬≠≤≥∈∉⊆⟨⟩·×∘]*$' "$skills/goal-pack/law.ncl" \
   || fail "law.ncl and SKILL.md disagree about the allowed Lean symbols"
-for rule in partial_fixpoint 'decide +kernel' 'String.contains'; do
+for rule in partial_fixpoint 'decide +kernel' 'String.contains' 'unfold Example_<name>' \
+  'byte-identical' 'Writer.lean' 'fresh copy' 'required. `0` when no argument reaches a `List`'
+do
   grep -qF "$rule" "$skills/goal-pack/SKILL.md" \
     || fail "goal-pack SKILL.md does not state the writer rule about $rule"
 done
@@ -1152,8 +1154,8 @@ import json, sys
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
 if doc["ok"] is not False or doc["command"] != "materialize" or doc["exit"] != 127:
     raise SystemExit(f"missing-nickel envelope: {doc}")
-if doc["data"] is not None or not doc["error"]:
-    raise SystemExit(f"missing-nickel row: {doc}")
+if doc["data"] is not None or "/nonexistent" not in (doc["error"] or ""):
+    raise SystemExit(f"missing-nickel row names no path: {doc}")
 PY
 then
   fail "goal-pack case 'missing-nickel' failed"
@@ -1706,7 +1708,7 @@ gp_lean_neg() {
     || fail "lean negative $name wrote files under $v"
 }
 
-# A fixture renders its SPEC section as checked in, and its frozen module and
+# A fixture renders its SPEC section, lean rubric rows and LEAN line as checked in, and its frozen module and
 # judge data byte for byte as committed beside the spec they belong to.
 gp_lean_export() {
   local name=$1 pack=$2 want_total=$3 spec_dir=$4
@@ -1737,14 +1739,15 @@ if (golden / "spec-section.golden").read_text(encoding="utf-8") != section:
 if f"computed total: {want}\n" not in section:
     raise SystemExit(f"{name}: corpus total is not {want}")
 rubric = next(c for p, c in files.items() if p.endswith(f"RUBRIC-{name}.md"))
-if "| L1 | QA reads every sentence beside its Lean text" not in rubric:
-    raise SystemExit(f"{name}: rubric row L1 is not the pair reading")
+text = next(c for p, c in files.items() if p.endswith(f"GOAL-{name}.md"))
+# the lean rubric rows and the LEAN fence line, as a squad reads them
+lines = [l for l in rubric.splitlines() if l.startswith("| L")]
+lines += [l for l in text.splitlines() if l.startswith("LEAN:")]
+if (golden / "pack-lines.golden").read_text(encoding="utf-8") != "\n".join(lines) + "\n":
+    raise SystemExit(f"{name}: the lean rubric rows or LEAN fence line differ from the golden")
 fence = doc.get("fence") or {}
 if fence["chars"] > min(fence["cap"], 3800):
     raise SystemExit(f"{name}: fence over cap {fence}")
-text = next(c for p, c in files.items() if p.endswith(f"GOAL-{name}.md"))
-if "LEAN: judge passes " not in text:
-    raise SystemExit(f"{name}: GOAL missing LEAN line")
 if any(ord(c) > 127 for c in text.split("```", 1)[1].split("```", 1)[0]):
     raise SystemExit(f"{name}: fence is not ASCII")
 PY

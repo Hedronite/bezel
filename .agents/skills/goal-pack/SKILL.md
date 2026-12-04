@@ -127,7 +127,7 @@ cannot formalize goes under `prose_only` with a reason.
       { name = "score", args = [{ name = "xs", type = "List(Tag)" }], returns = "Row" },
     ],
     helpers = [
-      { name = "has_d", args = [{ name = "xs", type = "List(Tag)" }], returns = "Bool",
+      { name = "has_d",
         lean = "def has_d (xs : List Tag) : Bool := xs.any (· == Tag.D)" },
     ],
     laws = [
@@ -159,9 +159,9 @@ Records are closed: an unknown field is `TYPE_SHAPE`.
 | Field | Rule |
 |---|---|
 | `types` | enum: constructor list. Payload type: record of constructor to field types. Payload constructors and fields are ordered by name |
-| `helpers` | every name a law or example uses that is not a function, type or Lean `Init` name. `lean` is exactly one `def` of that name |
+| `helpers` | `name` and `lean` only: every name a law or example uses that is not a function, type or Lean `Init` name. `lean` is exactly one `def` of that name, and is the only source of its signature |
 | `laws` | `id`, `name`, `says`, `lean`. `lean` is one proposition that begins with `∀` (or `forall`, which Nickel allows inside strings) and mentions at least one function under test |
-| `examples` | required. `id`, `name`, `says`, `lean`, a closed proposition. Every function appears in at least one |
+| `examples` | required. `id`, `name`, `says`, `lean`, a closed proposition that does not begin with a quantifier. Every function appears in at least one |
 | `prose_only` | optional. `id`, `says`, `why` |
 | sentences | at least two words with letters: every `says`, every `prose_only` `why` and every `unreached` reason |
 | `corpus.nat_max` | required, and at least 1, when a function argument reaches `Nat` |
@@ -171,7 +171,10 @@ Records are closed: an unknown field is `TYPE_SHAPE`.
 | `corpus.sha256` | optional pin of the reviewed corpus. Without it the judge refuses, except when writing a first corpus for review |
 
 Lean text may not hold block comments, string literals, code fences, `#`
-commands or `sorry`. The name check on laws and examples is an early gate, not
+commands, `where`, `sorry` or `Float`. Lean text and sentences may not hold
+Unicode format characters. The checks that a law mentions a function and that
+an example is closed are early refusals from the text; the judge decides them
+from the compiled module. The name check on laws and examples is an early gate, not
 Lean's scoping: it knows a short list of `Init` names (write others qualified,
 such as `Nat.sqrt`), and the frozen module compiling is the exact check.
 
@@ -269,6 +272,7 @@ The same monotone rule holds for the other knobs: `fence_max` may tighten
 | `LAW_ID_DUP` | two laws, examples or prose items share an id, or two laws or two examples share a name |
 | `SAYS_MISSING` | a `says`, a `prose_only` `why` or an `unreached` reason has fewer than two words with letters |
 | `LAW_NO_FUNCTION` | a law mentions no function under test; a comment, a bound variable or a field label of that name does not count |
+| `EXAMPLE_SHAPE` | an example begins with a quantifier |
 | `HELPER_UNFROZEN` | a helper has no `lean` or is not exactly one `def` of its name, or a law or example uses a name that nothing frozen declares |
 | `EXAMPLE_MISSING` | a function appears in no example |
 | `EXPECT_MAP_PARTIAL` | `expect_map` leaves a result constructor out |
@@ -278,7 +282,7 @@ The same monotone rule holds for the other knobs: `fence_max` may tighten
 | `NAME_COLLISION` | a function, helper, type, law, example, argument or constructor name is declared twice |
 | `NAME_RESERVED` | a name is a Lean keyword, a built-in type, or has a reserved prefix |
 | `TYPE_UNKNOWN` | a `lean_spec` function, helper or field names an unknown type |
-| `SPEC_FLOAT` | a `lean_spec` type uses float |
+| `SPEC_FLOAT` | a `lean_spec` type or any Lean text uses float |
 | `DOMAIN_TOO_LARGE` | the `lean_spec` corpus size Nickel computes exceeds `cap` |
 | `TIE_MISSING` | `lean_spec.ties` is empty, or a tie names no function |
 | `SPEC_UNOWNED` | no step `paths` entry covers `repo_path`, `corpus.out`, or a tie's `test` file path (a `#test` suffix is stripped for ownership) |

@@ -52,7 +52,7 @@ grep -qF 'TYPE_SHAPE' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document TYPE_SHAPE"
 grep -qF 'TYPE_RECURSIVE' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document TYPE_RECURSIVE"
-for code in SAYS_MISSING LAW_NO_FUNCTION HELPER_UNFROZEN EXAMPLE_MISSING EXPECT_MAP_PARTIAL \
+for code in SAYS_MISSING LAW_NO_FUNCTION EXAMPLE_SHAPE HELPER_UNFROZEN EXAMPLE_MISSING EXPECT_MAP_PARTIAL \
   EXPECT_MAP_NOT_INJECTIVE EXPECT_MAP_UNKNOWN UNREACHED_UNKNOWN NAME_COLLISION NAME_RESERVED
 do
   grep -qF "$code" "$skills/goal-pack/SKILL.md" \
@@ -1796,7 +1796,7 @@ nat-max-missing|TYPE_SHAPE|missing required field nat_max
 example-missing|EXAMPLE_MISSING|function 'active' appears in no example
 says-missing|SAYS_MISSING|P1 has no sentence
 says-period|SAYS_MISSING|P1 has no sentence
-says-zero-width|SAYS_MISSING|P1 has no sentence
+says-zero-width|TYPE_SHAPE|laws[0].says: must not hold Unicode format
 why-period|SAYS_MISSING|N1 why has no sentence
 unreached-reason-period|SAYS_MISSING|unreached combine.Idle has no sentence
 law-no-function|LAW_NO_FUNCTION|law P1 mentions no function
@@ -1810,6 +1810,56 @@ expect-map-unknown|EXPECT_MAP_UNKNOWN|Nope is not
 unreached-unknown|UNREACHED_UNKNOWN|cannot return 'Nope'
 name-collision|NAME_COLLISION|'score' is declared
 name-reserved|NAME_RESERVED|'Law_first'
+helper-wrong-name|HELPER_UNFROZEN|must be exactly one `def cat`
+law-quantifier-not-leading|LAW_UNQUANTIFIED|laws P1 do not begin
+example-binds-function|EXAMPLE_MISSING|function 'active' appears in no example
+unreached-no-function|UNREACHED_UNKNOWN|names no function 'nofn'
+tie-stray|TIE_MISSING|a tie names no function: nope
+says-two-lines|TYPE_SHAPE|laws[0].says: must be one line
+says-carriage-return|TYPE_SHAPE|laws[0].says: must be one line
+says-code-fence|TYPE_SHAPE|laws[0].says: must be one line
+repo-path-dotted|TYPE_SHAPE|whose name is a Lean module name
+map-key-not-identifier|TYPE_SHAPE|key 'Not A Ctor': expected an identifier
+corpus-out-absolute|TYPE_SHAPE|corpus.out: expected a relative path
+corpus-out-parent|TYPE_SHAPE|corpus.out: expected a relative path
+corpus-out-not-json|TYPE_SHAPE|corpus.out: expected a .json file
+reserved-builtin-type|NAME_RESERVED|'Nat' is a keyword
+reserved-namespace|NAME_RESERVED|'Law_x' is a keyword
+collision-args|NAME_COLLISION|'xs' is declared
+collision-arg-type|NAME_COLLISION|'Tag' is declared
+collision-ctor|NAME_COLLISION|'Pass' is declared
+example-comment-before-quantifier|EXAMPLE_SHAPE|example X1 begins with a quantifier
+dot-ctor-unknown|HELPER_UNFROZEN|example X1 uses '.Nope'
+type-member-unknown|HELPER_UNFROZEN|example X1 uses 'Row.Nope'
+unowned-repo-path|SPEC_UNOWNED|covers repo_path
+unowned-tie-test|SPEC_UNOWNED|covers tie test tests/none.rs
+missing-required-field|TYPE_SHAPE|laws[0]: missing required field id
+blank-type|TYPE_SHAPE|returns: must not be empty
+list-max-over|TYPE_SHAPE|corpus.list_max: integer must be between
+nat-max-fraction|TYPE_SHAPE|corpus.nat_max: expected integer
+sha-uppercase|TYPE_SHAPE|expected 64 lower-case hex digits
+fns-empty|TYPE_SHAPE|lean_spec.fns: must not be empty
+example-lean-blank|TYPE_SHAPE|examples[0].lean: must not be empty
+says-not-string|TYPE_SHAPE|laws[0].says: expected string
+law-where|TYPE_SHAPE|must be one proposition, found 'where'
+helper-where|HELPER_UNFROZEN|must be exactly one `def cat`
+law-format-char|TYPE_SHAPE|laws[0].lean: must not hold Unicode format
+helper-format-char|TYPE_SHAPE|helpers[3].lean: must not hold Unicode format
+says-format-char|TYPE_SHAPE|laws[0].says: must not hold Unicode format
+why-format-char|TYPE_SHAPE|prose_only[0].why: must not hold Unicode format
+helper-args-removed|TYPE_SHAPE|helpers[0].args: removed field
+helper-returns-removed|TYPE_SHAPE|helpers[0].returns: removed field
+helper-float|SPEC_FLOAT|helper 'cat' lean uses Float
+law-float|SPEC_FLOAT|law P1 lean uses Float
+example-float|SPEC_FLOAT|example X1 lean uses Float
+example-forall-symbol|EXAMPLE_SHAPE|example X1 begins
+example-forall-word|EXAMPLE_SHAPE|example X1 begins
+example-exists-symbol|EXAMPLE_SHAPE|example X1 begins
+example-exists-word|EXAMPLE_SHAPE|example X1 begins
+example-quantifier-in-parens|EXAMPLE_SHAPE|example X1 begins
+says-one-word|SAYS_MISSING|P1 has no sentence
+says-two-marks|SAYS_MISSING|P1 has no sentence
+says-invisible-letters|SAYS_MISSING|P1 has no sentence
 ROWS
 # a negative directory without a row would never run
 [[ "$gp_negatives" -eq "$(find "$gp_repo/negative" -mindepth 1 -maxdepth 1 -type d | wc -l)" ]] \

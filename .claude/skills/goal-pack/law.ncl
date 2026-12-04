@@ -83,11 +83,12 @@ let LEAN_COMMANDS = ["def", "theorem", "lemma", "axiom", "opaque", "instance", "
   "initialize", "import", "universe", "variable", "export", "mutual", "private",
   "protected", "partial", "unsafe", "noncomputable", "sorry", "admit", "native_decide",
   "builtin_initialize", "elab_rules", "declare_syntax_cat", "infix", "infixl", "infixr",
-  "prefix", "postfix"] in
+  "prefix", "postfix", "where"] in
 let LEAN_COMMAND_SET = set_of LEAN_COMMANDS in
 # regexes used per token are applied once, so Nickel compiles each once
 let find_tokens = std.string.find_all LEAN_TOKEN in
 let is_comment = std.string.is_match "^--" in
+let is_float_word = std.string.is_match "^\\.?[\\p{L}_].*(Float|F32)|^\\.?(Float|F32)" in
 let is_lean_name = std.string.is_match "^[\\p{L}_]" in
 let is_dot_name = std.string.is_match "^\\.[\\p{L}_]" in
 let lean_tokens = fun s =>
@@ -101,11 +102,16 @@ let has_letter = std.string.is_match "[\\p{L}--[\\x{115F}\\x{1160}\\x{3164}\\x{F
 let is_sentence = fun s =>
   std.array.length (std.array.filter (fun w => has_letter w.matched) (find_words s)) >= 2 in
 let shape_err = fun path detail => "TYPE_SHAPE: %{path}: %{detail}" in
+# Unicode format characters (bidi controls, zero width) make the page read
+# differently from what is parsed
+let has_format = std.string.is_match "\\p{Cf}" in
+let FORMAT_CHARS = "must not hold Unicode format characters" in
 let shape_text = fun path v =>
   if std.typeof v != 'String then [shape_err path "expected string"]
   else if is_blank v then [shape_err path "must not be empty"]
   else if std.string.contains "\n" v || std.string.contains "\r" v || std.string.contains "```" v then
     [shape_err path "must be one line without a code fence"]
+  else if has_format v then [shape_err path FORMAT_CHARS]
   else [] in
 # A sentence may be blank here, and `says` absent: SAYS_MISSING, reported later.
 let shape_says = fun path v =>
@@ -142,6 +148,7 @@ let shape_lean_text = fun path v =>
   if std.typeof v != 'String then [shape_err path "expected string"]
   else if std.string.is_match LEAN_UNSAFE v then
     [shape_err path "block comments, string literals, code fences and # commands are not allowed"]
+  else if has_format v then [shape_err path FORMAT_CHARS]
   else [] in
 let shape_obj = fun path required removed spec v =>
   if std.typeof v != 'Record then [shape_err path "expected record"]
@@ -180,10 +187,13 @@ let shape_fn = fun path v =>
   shape_obj path ["name", "args", "returns"] {}
     { name = shape_ident, args = shape_list 1 shape_arg, returns = shape_text } v in
 # `lean` may be absent or blank here: that is HELPER_UNFROZEN, reported later.
+let REMOVED_HELPER_FIELDS = {
+  args = "removed field: the lean text is the only source",
+  returns = "removed field: the lean text is the only source",
+} in
 let shape_helper = fun path v =>
-  shape_obj path ["name", "args", "returns"] {}
-    { name = shape_ident, args = shape_list 1 shape_arg, returns = shape_text,
-      lean = shape_lean_text } v in
+  shape_obj path ["name"] REMOVED_HELPER_FIELDS
+    { name = shape_ident, lean = shape_lean_text } v in
 let REMOVED_LAW_FIELDS = {
   binders = "removed field: quantify inside lean",
   given = "removed field: state hypotheses inside lean",
@@ -376,7 +386,6 @@ let lean_name_violations = fun ls =>
   let helper_names = std.array.map (fun h => h.name) helpers in
   let law_names = std.array.map (fun l => l.name) ls.laws in
   let example_names = std.array.map (fun e => e.name) examples in
-  let signatures = ls.fns @ helpers in
   let inner_names =
     std.array.flat_map (type_ctors types) type_names
     @ std.array.flat_map (fun n =>
@@ -385,7 +394,7 @@ let lean_name_violations = fun ls =>
           std.array.flat_map (fun c => std.record.fields (std.record.get c def)) (std.record.fields def)
         else []) type_names
     @ std.array.flat_map (fun n => std.record.fields (std.record.get n records)) record_names
-    @ std.array.flat_map (fun s => std.array.map (fun a => a.name) s.args) signatures in
+    @ std.array.flat_map (fun s => std.array.map (fun a => a.name) s.args) ls.fns in
   let defined = type_names @ record_names @ fn_names @ helper_names in
   let reserved = uniq (
     std.array.filter name_reserved (
@@ -397,7 +406,7 @@ let lean_name_violations = fun ls =>
   let per_signature = std.array.flat_map (fun s =>
     let args = std.array.map (fun a => a.name) s.args in
     repeated args
-    @ std.array.filter (fun a => std.array.elem a (type_names @ record_names)) args) signatures in
+    @ std.array.filter (fun a => std.array.elem a (type_names @ record_names)) args) ls.fns in
   let dup_ctors = std.array.flat_map (fun n => repeated (type_ctors types n)) type_names in
   let collisions = uniq (shared @ per_signature @ dup_ctors) in
   let ids = std.array.map (fun x => x.id) (ls.laws @ examples @ prose) in
@@ -497,6 +506,8 @@ let lean_frozen_violations = fun ls =>
   let examples = opt "examples" [] ls in
   let has_body = fun h => std.record.has_field "lean" h && !(is_blank h.lean) in
   let frozen = std.array.filter has_body helpers in
+  let float_errors = fun what toks =>
+    if std.array.any is_float_word toks then ["SPEC_FLOAT: %{what} lean uses Float"] else [] in
   let helper_errors = std.array.flat_map (fun h =>
     if !(has_body h) then ["HELPER_UNFROZEN: helper '%{h.name}' has no lean body"]
     else
@@ -506,8 +517,9 @@ let lean_frozen_violations = fun ls =>
       let extra = std.array.filter (in_set LEAN_COMMAND_SET)
         (if std.array.length toks > 0
          then std.array.slice 1 (std.array.length toks) toks else []) in
-      if defines && extra == [] then []
-      else ["HELPER_UNFROZEN: helper '%{h.name}' lean must be exactly one `def %{h.name}`"]) helpers in
+      (if defines && extra == [] then []
+       else ["HELPER_UNFROZEN: helper '%{h.name}' lean must be exactly one `def %{h.name}`"])
+      @ float_errors "helper '%{h.name}'" toks) helpers in
   let ctx = {
     namespace = ls.namespace,
     values = std.array.map (fun f => f.name) ls.fns @ std.array.map (fun h => h.name) frozen,
@@ -525,9 +537,11 @@ let lean_frozen_violations = fun ls =>
     if commands != [] then
       ["TYPE_SHAPE: %{kind} %{c.id}: lean must be one proposition, found '%{std.array.first commands}'"]
     else
-    let unknown = lean_unknown_names ctx toks in
-    if unknown == [] then []
-    else ["HELPER_UNFROZEN: %{kind} %{c.id} uses '%{join "', '" unknown}', not a function, type, frozen helper or known Init name"] in
+    # a Float name is reported once, as SPEC_FLOAT
+    let unknown = std.array.filter (fun t => !(is_float_word t)) (lean_unknown_names ctx toks) in
+    float_errors "%{kind} %{c.id}" toks
+    @ (if unknown == [] then []
+       else ["HELPER_UNFROZEN: %{kind} %{c.id} uses '%{join "', '" unknown}', not a function, type, frozen helper or known Init name"]) in
   helper_errors
   @ std.array.flat_map (claim_errors "law") ls.laws
   @ std.array.flat_map (claim_errors "example") examples in
@@ -580,8 +594,6 @@ let lean_violations = fun ls steps =>
     "TYPE_RECURSIVE: type %{n} is self or mutually recursive") cyclic in
   let exprs = uniq (
     std.array.flat_map (fun fn => arg_types fn.args @ [fn.returns]) ls.fns
-    @ std.array.flat_map (fun h =>
-        arg_types h.args @ (if h.returns == "Prop" then [] else [h.returns])) helpers
     @ all_schema_type_exprs type_defs record_defs) in
   let cls = std.array.map (classify_expr type_defs record_defs) exprs in
   let unquant = std.array.map (fun l => l.id) (std.array.filter (fun l =>
@@ -602,6 +614,11 @@ let lean_violations = fun ls steps =>
   let example_claims = std.array.map claim_words examples in
   let bare = std.array.filter (fun fn =>
     !(std.array.any (fun c => lean_refers_to ls.namespace c fn.name) example_claims)) ls.fns in
+  # an early refusal only: the shape of an example is the judge's to check
+  let quantified = std.array.filter (fun c =>
+    let words = std.array.filter (fun t => t != "(") c.toks in
+    std.array.length words > 0
+      && std.array.elem (std.array.first words) ["∀", "forall", "∃", "exists"]) example_claims in
   let aimless = std.array.filter (fun c =>
     !(std.array.any (fun fn => lean_refers_to ls.namespace c fn.name) ls.fns))
     (std.array.map claim_words ls.laws) in
@@ -627,6 +644,7 @@ let lean_violations = fun ls steps =>
   @ (if silent == [] then []
      else ["SAYS_MISSING: %{join ", " silent} has no sentence of two or more words"])
   @ std.array.map (fun c => "LAW_NO_FUNCTION: law %{c.id} mentions no function under test") aimless
+  @ std.array.map (fun c => "EXAMPLE_SHAPE: example %{c.id} begins with a quantifier; an example is closed") quantified
   @ std.array.map (fun fn => "EXAMPLE_MISSING: function '%{fn.name}' appears in no example") bare
   @ present [
     (if std.array.elem 'float cls then "SPEC_FLOAT: a type uses float" else null),
@@ -733,6 +751,15 @@ let spec_signature = fun s =>
   "`%{s.name}`(%{join ", " (std.array.map (fun a => "%{a.name}: %{a.type}") s.args)}): %{s.returns}" in
 let spec_fence = fun text =>
   "  ```lean\n%{lean_indent text}\n  ```" in
+# a swapped mapping must be visible to a reader, not only in the data file
+let spec_expect_map = fun mapping =>
+  if std.record.fields mapping == [] then
+    ["- Corpus strings (`expect_map`): none; each result is written as its constructor name"]
+  else
+    ["- Corpus strings (`expect_map`):", "", "  ```text"]
+    @ std.array.map (fun k => "  %{k} -> %{std.serialize 'Json (std.record.get k mapping)}")
+      (std.record.fields mapping)
+    @ ["  ```"] in
 # each sentence with its Lean text under it
 let spec_pair = fun c => "- **%{c.id}** %{c.name}: %{c.says}\n\n%{spec_fence c.lean}\n" in
 let lean_spec_section = fun slug ls =>
@@ -753,6 +780,9 @@ let lean_spec_section = fun slug ls =>
     "- Corpus cap: %{num ls.corpus.cap}; computed total: %{num (corpus_total ls)}",
     "- Output: `%{ls.corpus.out}`",
     "- Corpus pin: %{pin}",
+  ]
+  @ spec_expect_map (opt "expect_map" {} ls.corpus)
+  @ [
     "",
     "### Types",
   ]

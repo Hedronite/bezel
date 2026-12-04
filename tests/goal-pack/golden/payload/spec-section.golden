@@ -7,6 +7,16 @@
 - Corpus cap: 100000; computed total: 3335
 - Output: `conformance/demo_payload.json`
 - Corpus pin: none; the judge refuses until one is recorded
+- Corpus strings (`expect_map`):
+
+  ```text
+  Fail -> "fail"
+  Gap -> "gap"
+  Idle -> "idle"
+  Pass -> "pass"
+  Skip -> "skip"
+  Unset -> "unset"
+  ```
 
 ### Types
 - `Row`: Pass, Fail, Gap, Skip, Idle, Unset

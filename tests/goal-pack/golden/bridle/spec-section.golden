@@ -7,6 +7,7 @@
 - Corpus cap: 500; computed total: 432
 - Output: `conformance/bridle_verdict.json`
 - Corpus pin: `ec6da00fd4add8baa42f16f0bf9a92439761e7e8d8106089f2ba471819b801dd`
+- Corpus strings (`expect_map`): none; each result is written as its constructor name
 
 ### Types
 - `EffectKind`: ReadSafe, WriteInScope, LocalCmdUnclear, WriteOutOfScope, ExternalIrreversible, Secret

@@ -27,19 +27,19 @@
       { name = "active", args = [{ name = "e", type = "Span" }, { name = "today", type = "Nat" }], returns = "Bool" },
     ],
     helpers = [
-      { name = "any_fail", args = [{ name = "xs", type = "List(Tag)" }], returns = "Bool",
+      { name = "any_fail",
         lean = m%"
 def any_fail (xs : List Tag) : Bool :=
   match xs with
   | [] => false
   | t :: rest => (t == Tag.D) || any_fail rest
 "% },
-      { name = "all_ok", args = [{ name = "xs", type = "List(Tag)" }], returns = "Bool",
+      { name = "all_ok",
         lean = m%"
 def all_ok (xs : List Tag) : Bool :=
   xs.all fun t => decide (t == Tag.A)
 "% },
-      { name = "rank", args = [{ name = "r", type = "Row" }], returns = "Nat",
+      { name = "rank",
         lean = m%"
 def rank : Row → Nat
   | .Pass => 0
@@ -49,7 +49,7 @@ def rank : Row → Nat
   | .Gap => 4
   | .Fail => 5
 "% },
-      { name = "cat", args = [{ name = "a", type = "List(Tag)" }, { name = "b", type = "List(Tag)" }], returns = "List(Tag)",
+      { name = "cat",
         lean = m%"
 def cat (a b : List Tag) : List Tag := a ++ b
 "% },

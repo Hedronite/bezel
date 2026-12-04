@@ -2,11 +2,11 @@
 """Mutate every field of both lean_spec fixtures.
 
 Each node is dropped, given every other JSON type, emptied (strings, lists and
-records) and replaced by whitespace; numbers also get a fraction. A
-mutant must be refused with a named lean code, never NICKEL_ERROR, never a
-hang. A mutant may be accepted only if it matches one ACCEPTED row below, and
-then its render must change (or stay equal) exactly as the row says. A row that
-matches nothing fails the run.
+records) and replaced by whitespace; numbers also get a fraction. A refused
+mutant must give exactly the codes expected of it, with no hang and no
+NICKEL_ERROR. A mutant may be accepted only if it matches one ACCEPTED row
+below, and then its render must change (or stay equal) exactly as the row says.
+A row that matches nothing fails the run.
 """
 
 from __future__ import annotations
@@ -25,13 +25,6 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Iterator
 
-CODES = frozenset(
-    """TYPE_SHAPE TYPE_RECURSIVE TYPE_UNKNOWN SPEC_FLOAT LAW_UNQUANTIFIED LAW_ID_DUP
-    TIE_MISSING SPEC_UNOWNED DOMAIN_TOO_LARGE HELPER_UNFROZEN EXAMPLE_MISSING
-    SAYS_MISSING LAW_NO_FUNCTION EXPECT_MAP_PARTIAL EXPECT_MAP_NOT_INJECTIVE EXPECT_MAP_UNKNOWN
-    UNREACHED_UNKNOWN NAME_COLLISION NAME_RESERVED""".split()
-)
-
 # (path regex, mutation kinds, render, why it is a legitimate record)
 SAME, DIFFERS = "same", "differs"
 ACCEPTED = [
@@ -45,14 +38,50 @@ ACCEPTED = [
     (r"examples\[\d+\]", {"drop"}, DIFFERS, "the function keeps another example"),
     (r"ties\[\d+\]", {"drop"}, DIFFERS, "another tie remains"),
     (r"ties\[\d+\]\.fns\[\d+\]", {"drop"}, SAME, "a tie's function list is not rendered"),
-    (r"helpers\[\d+\]\.args\[\d+\]", {"drop"}, SAME,
-     "helper signatures are not rendered; the lean text is"),
     (r"types\.\w+\[\d+\]", {"drop"}, DIFFERS, "a constructor no claim names"),
     (r"types\.Span\.Invalid", {"drop"}, DIFFERS, "a constructor no claim names"),
     (r"types\.Span\.Valid(\.day)?", {"drop", "empty"}, DIFFERS,
      "consistent as a record; only Lean sees the claim no longer type-checks"),
     (r"fns\[\d+\]\.args\[\d+\]", {"drop"}, DIFFERS,
      "consistent as a record; only Lean sees the claim no longer type-checks"),
+]
+
+# A refused mutant must give exactly TYPE_SHAPE, unless a row here says which
+# other codes it gives. (fixture or "", path regex, mutation kinds, codes)
+DROP, EMPTIED = {"drop"}, {"drop", "empty", "blank"}
+HELPER = "HELPER_UNFROZEN"
+EM, UNREACHED = "EXPECT_MAP_UNKNOWN", "UNREACHED_UNKNOWN"
+NO_FN = "LAW_NO_FUNCTION"
+BRIDLE_TYPES = r"(EffectKind|Findings|GateState|Judgment|Mode|Verdict)"
+EXPECTED = [
+    ("", r"corpus\.expect_map\.\w+", DROP, "EXPECT_MAP_PARTIAL"),
+    ("", r"corpus\.unreached\.\w+\.\w+", {"empty", "blank"}, "SAYS_MISSING"),
+    ("", r"(laws|examples|prose_only)\[\d+\]\.says", EMPTIED, "SAYS_MISSING"),
+    ("", r"prose_only\[\d+\]\.why", {"empty", "blank"}, "SAYS_MISSING"),
+    ("", r"examples", {"drop", "empty"}, "EXAMPLE_MISSING"),
+    ("", r"examples\[\d+\]", DROP, "EXAMPLE_MISSING"),
+    ("", r"laws\[\d+\]\.lean", {"empty", "blank"}, f"LAW_UNQUANTIFIED {NO_FN}"),
+    ("", r"helpers", {"drop", "empty"}, HELPER),
+    ("", r"helpers\[\d+\]", DROP, HELPER),
+    ("", r"helpers\[\d+\]\.lean", EMPTIED, HELPER),
+    ("", r"ties", {"empty"}, "TIE_MISSING"),
+    ("bridle", r"ties\[0\]", DROP, "TIE_MISSING"),
+    ("payload", r"fns\[[01]\]", DROP, f"{HELPER} {NO_FN} TIE_MISSING {UNREACHED}"),
+    ("payload", r"fns\[2\]", DROP, f"{HELPER} {NO_FN} TIE_MISSING"),
+    ("bridle", r"types", {"empty"}, f"{HELPER} TYPE_UNKNOWN"),
+    ("bridle", r"types\." + BRIDLE_TYPES, DROP, f"{HELPER} TYPE_UNKNOWN"),
+    ("bridle", r"types\." + BRIDLE_TYPES + r"\[\d+\]", DROP, HELPER),
+    ("payload", r"types", {"empty"}, f"{EM} {HELPER} TYPE_UNKNOWN {UNREACHED}"),
+    ("payload", r"types\.Row", DROP, f"{EM} {HELPER} TYPE_UNKNOWN {UNREACHED}"),
+    ("payload", r"types\.(Span|Tag)", DROP, f"{HELPER} TYPE_UNKNOWN"),
+    ("payload", r"types\.Tag\[\d+\]", DROP, HELPER),
+    ("payload", r"types\.Span\.Valid", DROP, HELPER),
+    # Row: Pass and Fail are in claims, Gap nowhere, Skip and Idle unreached,
+    # Unset both
+    ("payload", r"types\.Row\[[01]\]", DROP, f"{EM} {HELPER}"),
+    ("payload", r"types\.Row\[2\]", DROP, EM),
+    ("payload", r"types\.Row\[[34]\]", DROP, f"{EM} {UNREACHED}"),
+    ("payload", r"types\.Row\[5\]", DROP, f"{EM} {HELPER} {UNREACHED}"),
 ]
 
 OTHER_TYPES = [
@@ -176,6 +205,7 @@ def main() -> int:
     work = Path(tempfile.mkdtemp(prefix="gp-lean-mut-"))
     failures: list[str] = []
     used = [0] * len(ACCEPTED)
+    expected_used = [0] * len(EXPECTED)
     seen: Counter = Counter()
     total = 0
     try:
@@ -205,10 +235,14 @@ def main() -> int:
                 label = f"{fixture}: {where} {kind}"
                 if not accepted:
                     codes = set(detail.split())
-                    if not codes <= CODES:
-                        failures.append(f"{label}: refused without a named code: {detail}")
-                    elif kind == "huge" and codes != {"TYPE_SHAPE"}:
-                        failures.append(f"{label}: expected TYPE_SHAPE, got {detail}")
+                    hits = [i for i, (fx, rx, kinds, _) in enumerate(EXPECTED)
+                            if fx in ("", fixture) and kind in kinds and re.fullmatch(rx, where)]
+                    want = {"TYPE_SHAPE"}
+                    if hits:
+                        expected_used[hits[0]] += 1
+                        want = set(EXPECTED[hits[0]][3].split())
+                    if codes != want:
+                        failures.append(f"{label}: expected {' '.join(sorted(want))}, got {detail}")
                     seen.update(codes)
                     continue
                 seen["accepted"] += 1
@@ -226,6 +260,9 @@ def main() -> int:
     for i, count in enumerate(used):
         if not count:
             failures.append(f"ACCEPTED row matched nothing: {ACCEPTED[i][0]} {sorted(ACCEPTED[i][1])}")
+    for i, count in enumerate(expected_used):
+        if not count:
+            failures.append(f"EXPECTED row matched nothing: {EXPECTED[i][:2]} {sorted(EXPECTED[i][2])}")
     summary = ", ".join(f"{k}={v}" for k, v in sorted(seen.items()))
     if failures:
         print("\n".join(failures[:80]), file=sys.stderr)

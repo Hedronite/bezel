@@ -56,5 +56,25 @@ run_sync "$cases/structure-clean/refuse-field-name/statements.lean" \
 run_sync "$cases/structure-clean/refuse-field-type/statements.lean" \
   "$cases/structure-clean/refuse-field-type/spec.lean" 2 "structure-clean/refuse-field-type"
 
-n=$(( ${#must_refuse[@]} + ${#must_pass_specs[@]} + 3 ))
+bridle_stmt=$root/spec/bridle_verdict.statements.lean
+r2=$cases/specs/r2
+[[ -f "$bridle_stmt" && -d "$r2" ]] || fail "missing bridle statements or r2 specs"
+
+r2_attack_refuse=(
+  p-import-next-line.lean p-open-next-line.lean p-extends-next-line.lean
+  p-arrow-next-line.lean p-default-next-line.lean p-unterminated-string.lean
+  p-unterminated-comment.lean p-helper-symbol-after.lean p-helper-bypass.lean
+)
+for f in "${r2_attack_refuse[@]}"; do
+  run_sync "$stmt" "$r2/$f" 2 "r2/refuse/$f"
+done
+
+r2_bridle_refuse=(
+  p-law-spacing-bypass.lean p-law-string-bypass.lean
+)
+for f in "${r2_bridle_refuse[@]}"; do
+  run_sync "$bridle_stmt" "$r2/$f" 2 "r2/refuse/$f"
+done
+
+n=$(( ${#must_refuse[@]} + ${#must_pass_specs[@]} + 3 + ${#r2_attack_refuse[@]} + ${#r2_bridle_refuse[@]} ))
 echo "run-r4-cases: ok ($n cases)"

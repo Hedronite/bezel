@@ -1,5 +1,5 @@
 #!/usr/bin/env nu
-# Compare committed statements.lean against product spec (lean-sync / R4).
+# Compare committed statements.lean against product spec (lean-sync / R4 / R5).
 
 const CMD = "lean-sync"
 
@@ -7,7 +7,7 @@ const BANNED = [
   "variable" "include" "omit" "notation" "macro" "macro_rules" "syntax"
   "sorry" "admit" "axiom" "native_decide" "attribute" "set_option" "mutual"
   "abbrev" "opaque" "section" "elab" "infix" "infixl" "infixr" "prefix" "postfix"
-  "example" "export"
+  "example" "export" "instance"
 ]
 
 const DECL_MODS = [
@@ -21,6 +21,12 @@ const TOP_AFTER_HELPER = [
 ]
 
 const OPEN_STOP = ["in" "hiding" "all" "renaming" "privacy"]
+
+const TOP_CMD = [
+  "def" "theorem" "inductive" "structure"
+  "namespace" "end" "import" "open" "private" "protected" "partial" "unsafe"
+  "noncomputable" "nonrec" "section"
+]
 
 def emit [ok: bool, exit_code: int, data: any, error: any] {
   print ({
@@ -53,7 +59,14 @@ def chars-slice [cs: list, start: int, len: int] {
   ($cs | skip $start | take $len | str join "")
 }
 
-# --- linear lexer: {kind, text, start}; comments omitted; string/char opaque ---
+def token-end [t: record] {
+  if ($t | get end? | default null) != null {
+    $t.end
+  } else {
+    $t.start + (($t.text | split chars) | length)
+  }
+}
+
 def lex-tokens [text: string] {
   let cs = ($text | split chars)
   let n = (chars-len $cs)
@@ -62,7 +75,7 @@ def lex-tokens [text: string] {
 
   while $i < $n {
     let rest = (chars-rest $cs $i)
-    if ($rest | str starts-with " ") or ($rest | str starts-with "\t") or ($rest | str starts-with "\r") {
+    if ($rest | str starts-with " ") or ($rest | str starts-with "\t") or ($rest | str starts-with "\r") or ($rest | str starts-with "\n") {
       $i = $i + 1
       continue
     }
@@ -92,30 +105,31 @@ def lex-tokens [text: string] {
           $i = $i + 1
         }
       }
+      if $depth > 0 {
+        return { ok: false, error: "unterminated block comment", tokens: [] }
+      }
       continue
     }
 
     let start = $i
     let c = (chars-at $cs $i)
 
-    if $c == "\n" {
-      $tokens = ($tokens | append { kind: "newline", text: "\n", start: $start })
-      $i = $i + 1
-      continue
-    }
-
     if $c == "\"" {
       mut j = $i + 1
       mut esc = false
+      mut closed = false
       while $j < $n {
         let ch = (chars-at $cs $j)
         $j = $j + 1
         if $esc { $esc = false; continue }
         if $ch == "\\" { $esc = true; continue }
-        if $ch == "\"" { break }
+        if $ch == "\"" { $closed = true; break }
+      }
+      if not $closed {
+        return { ok: false, error: "unterminated string literal", tokens: [] }
       }
       let lit = (chars-slice $cs $start ($j - $start))
-      $tokens = ($tokens | append { kind: "string", text: $lit, start: $start })
+      $tokens = ($tokens | append { kind: "string", text: $lit, start: $start, end: $j })
       $i = $j
       continue
     }
@@ -123,33 +137,37 @@ def lex-tokens [text: string] {
     if $c == "'" {
       mut j = $i + 1
       mut esc = false
+      mut closed = false
       while $j < $n {
         let ch = (chars-at $cs $j)
         $j = $j + 1
         if $esc { $esc = false; continue }
         if $ch == "\\" { $esc = true; continue }
-        if $ch == "'" { break }
+        if $ch == "'" { $closed = true; break }
+      }
+      if not $closed {
+        return { ok: false, error: "unterminated char literal", tokens: [] }
       }
       let lit = (chars-slice $cs $start ($j - $start))
-      $tokens = ($tokens | append { kind: "char", text: $lit, start: $start })
+      $tokens = ($tokens | append { kind: "char", text: $lit, start: $start, end: $j })
       $i = $j
       continue
     }
 
     if ($rest | str starts-with ":=") {
-      $tokens = ($tokens | append { kind: "sym", text: ":=", start: $start })
+      $tokens = ($tokens | append { kind: "sym", text: ":=", start: $start, end: ($start + 2) })
       $i = $i + 2
       continue
     }
 
     if ($rest | str starts-with "→") or ($rest | str starts-with "←") or ($rest | str starts-with "≠") {
-      $tokens = ($tokens | append { kind: "sym", text: $c, start: $start })
+      $tokens = ($tokens | append { kind: "sym", text: $c, start: $start, end: ($start + 1) })
       $i = $i + 1
       continue
     }
 
     if $c == "@" and (($rest | str length) > 1) and ((chars-at $cs ($i + 1)) == "[") {
-      $tokens = ($tokens | append { kind: "sym", text: "@[", start: $start })
+      $tokens = ($tokens | append { kind: "sym", text: "@[", start: $start, end: ($start + 2) })
       $i = $i + 2
       continue
     }
@@ -158,8 +176,9 @@ def lex-tokens [text: string] {
       let m = ($rest | parse -r '^#(?P<t>[a-zA-Z][A-Za-z0-9_]*)')
       if not ($m | is-empty) {
         let t = (($m | get 0) | get t)
-        $tokens = ($tokens | append { kind: "hashcmd", text: $"#($t)", start: $start })
-        $i = $i + (1 + (($t | split chars) | length))
+        let tlen = (($t | split chars) | length)
+        $tokens = ($tokens | append { kind: "hashcmd", text: $"#($t)", start: $start, end: ($start + 1 + $tlen) })
+        $i = $i + (1 + $tlen)
         continue
       }
     }
@@ -167,49 +186,62 @@ def lex-tokens [text: string] {
     let wm = ($rest | parse -r '^(?P<t>[A-Za-z_][A-Za-z0-9_.]*)')
     if not ($wm | is-empty) {
       let t = (($wm | get 0) | get t)
-      $tokens = ($tokens | append { kind: "word", text: $t, start: $start })
-      $i = $i + (($t | split chars) | length)
+      let tlen = (($t | split chars) | length)
+      $tokens = ($tokens | append { kind: "word", text: $t, start: $start, end: ($start + $tlen) })
+      $i = $i + ($tlen)
       continue
     }
 
     if ($rest | str starts-with "->") {
-      $tokens = ($tokens | append { kind: "sym", text: "->", start: $start })
+      $tokens = ($tokens | append { kind: "sym", text: "->", start: $start, end: ($start + 2) })
       $i = $i + 2
       continue
     }
 
-    $tokens = ($tokens | append { kind: "other", text: $c, start: $start })
+    $tokens = ($tokens | append { kind: "other", text: $c, start: $start, end: ($start + 1) })
     $i = $i + 1
   }
 
-  $tokens = ($tokens | append { kind: "eof", text: "", start: $n })
+  let n2 = (chars-len $cs)
+  $tokens = ($tokens | append { kind: "eof", text: "", start: $n2, end: $n2 })
   { ok: true, error: "", tokens: $tokens }
 }
 
 def token-at [tokens: list, idx: int] {
   if $idx < 0 or $idx >= ($tokens | length) {
-    { kind: "eof", text: "", start: -1 }
+    { kind: "eof", text: "", start: -1, end: -1 }
   } else {
     ($tokens | get $idx)
   }
 }
 
-def skip-to-significant [tokens: list, idx: int] {
+def next-significant-idx [tokens: list, idx: int] {
   mut i = $idx
   let n = ($tokens | length)
   while $i < $n {
     let k = (token-at $tokens $i).kind
-    if $k == "newline" or $k == "eof" { $i = $i + 1; continue }
+    if $k == "eof" { break }
     break
   }
   $i
+}
+
+def first-token-at-or-after [tokens: list, pos: int] {
+  for t in $tokens {
+    if $t.kind == "eof" { break }
+    if $t.start >= $pos { return $t }
+  }
+  { kind: "eof", text: "", start: -1, end: -1 }
 }
 
 def final-name [nm: string] {
   if ($nm | str contains ".") { ($nm | split row "." | last) } else { $nm }
 }
 
-# statements file: split at column-0 theorem/def/inductive/structure only
+def is-cmd-word [w: string] {
+  $w in $TOP_CMD
+}
+
 def split-statement-blocks [text: string] {
   let normalized = ($text | str trim)
   if $normalized == "" { return [] }
@@ -252,7 +284,136 @@ def decl-name-from-head [head: string, kw: string] {
   (($head | str substring (($prefix | str length))..) | str trim | split row " " | first | default "")
 }
 
-def parse-ctor-line [line: string] {
+def is-decl-start [tokens: list, i: int] {
+  let t = (token-at $tokens $i)
+  if $t.kind == "word" and ($t.text in $DECL_KW) {
+    let nm = (token-at $tokens (next-significant-idx $tokens ($i + 1)))
+    if $nm.kind == "word" {
+      return { start: true, kw: $t.text, name: $nm.text, idx: $i }
+    }
+  }
+  if $t.kind == "word" and ($t.text in $DECL_MODS) {
+    mut j = $i + 1
+    while $j < ($tokens | length) {
+      let u = (token-at $tokens $j)
+      if $u.kind == "eof" { break }
+      if $u.kind == "word" and ($u.text in $DECL_MODS) { $j = $j + 1; continue }
+      if $u.kind == "word" and ($u.text in $DECL_KW) {
+        let nm = (token-at $tokens (next-significant-idx $tokens ($j + 1)))
+        if $nm.kind == "word" {
+          return { start: true, kw: $u.text, name: $nm.text, idx: $j }
+        }
+      }
+      break
+    }
+  }
+  { start: false, kw: "", name: "", idx: $i }
+}
+
+def find-decls [tokens: list, kw: string, name: string] {
+  mut hits = []
+  let n = ($tokens | length)
+  mut i = 0
+  while $i < $n {
+    let d = (is-decl-start $tokens $i)
+    if $d.start and $d.kw == $kw and $d.name == $name {
+      let tk = (token-at $tokens $d.idx)
+      $hits = ($hits | append { idx: $d.idx, start: $tk.start })
+    }
+    $i = $i + 1
+  }
+  $hits
+}
+
+def type-text-from-tokens [raw: string, from: int, to: int] {
+  ($raw | split chars | skip $from | take ($to - $from) | str join "" | str trim)
+}
+
+def is-structure-field-start [tokens: list, i: int, n: int] {
+  if $i >= $n { return false }
+  let t = (token-at $tokens $i)
+  if $t.kind != "word" { return false }
+  if (is-cmd-word $t.text) { return false }
+  let c = (token-at $tokens ($i + 1))
+  $c.text == ":"
+}
+
+def inductive-body-ended [tokens: list, i: int] {
+  let t = (token-at $tokens $i)
+  if $t.kind == "eof" { return true }
+  if $t.kind == "word" and ($t.text in ($DECL_KW | append ["end" "namespace"])) { return true }
+  if $t.kind == "word" and $t.text == "deriving" { return true }
+  false
+}
+
+def parse-inductive-tokens [tokens: list, kw_idx: int, raw: string] {
+  let n = ($tokens | length)
+  let name_t = (token-at $tokens (next-significant-idx $tokens ($kw_idx + 1)))
+  if $name_t.kind != "word" {
+    return { ok: false, error: "malformed inductive", name: "", ctors: [] }
+  }
+  mut j = (next-significant-idx $tokens ($kw_idx + 2))
+  while $j < $n {
+    if (inductive-body-ended $tokens $j) { break }
+    let u = (token-at $tokens $j)
+    if $u.kind == "word" and $u.text == "extends" {
+      return { ok: false, error: "extends refused", name: $name_t.text, ctors: [] }
+    }
+    if $u.text == "(" or $u.text == ")" or $u.text == "[" or $u.text == "]" {
+      return { ok: false, error: "parameters refused", name: $name_t.text, ctors: [] }
+    }
+    if $u.kind == "sym" and $u.text == ":=" {
+      return { ok: false, error: "malformed inductive", name: $name_t.text, ctors: [] }
+    }
+    if $u.text == ":" {
+      return { ok: false, error: "indexed type refused", name: $name_t.text, ctors: [] }
+    }
+    if $u.kind == "word" and $u.text == "where" {
+      $j = (next-significant-idx $tokens ($j + 1))
+      continue
+    }
+    if $u.kind == "other" and $u.text == "|" { break }
+    if $u.kind == "sym" and ($u.text == "→" or $u.text == "->" or $u.text == ":=") {
+      return { ok: false, error: $"arrow-style constructor refused: ($name_t.text)", name: $name_t.text, ctors: [] }
+    }
+    $j = $j + 1
+  }
+
+  mut ctors = []
+  while $j < $n {
+  let t = (token-at $tokens $j)
+  if (inductive-body-ended $tokens $j) { break }
+  if $t.kind == "word" and $t.text == "where" {
+    $j = (next-significant-idx $tokens ($j + 1))
+    continue
+  }
+  if not ($t.kind == "other" and $t.text == "|") { break }
+
+  let ctor_start = $j
+  mut k = $j + 1
+  mut ctor_name = ""
+  while $k < $n {
+    let u = (token-at $tokens $k)
+    if (inductive-body-ended $tokens $k) { break }
+    if $u.kind == "other" and $u.text == "|" { break }
+    if $u.kind == "sym" and ($u.text == "→" or $u.text == "->" or $u.text == ":=") {
+      return { ok: false, error: $"arrow-style constructor refused: ($ctor_name)", name: $name_t.text, ctors: [] }
+    }
+    if $ctor_name == "" and $u.kind == "word" { $ctor_name = $u.text }
+    $k = $k + 1
+  }
+  let slice_start = (token-at $tokens $ctor_start).start
+  let slice_end = (token-end (token-at $tokens ($k - 1)))
+  let line = (chars-slice ($raw | split chars) $slice_start ($slice_end - $slice_start))
+  let p = (parse-ctor-slice $line)
+  if not $p.ok { return { ok: false, error: $p.error, name: $name_t.text, ctors: [] } }
+  $ctors = ($ctors | append $p.ctor)
+  $j = $k
+  }
+  { ok: true, error: "", name: $name_t.text, ctors: $ctors }
+}
+
+def parse-ctor-slice [line: string] {
   let body = ($line | str trim | str substring 1.. | str trim)
   if $body == "" { return { ok: false, error: $"empty constructor: ($line)", ctor: null } }
   if ($body | str contains "->") or ($body | str contains "→") {
@@ -310,53 +471,82 @@ def parse-one-field [s: string] {
   }
 }
 
-def parse-inductive-stmt [block: string] {
-  let lines = ($block | lines)
-  let head = ($lines | first | str trim)
-  if ($head | str contains "(") {
-    return { ok: false, error: $"inductive parameters refused in statements: ($head)" }
+def parse-structure-tokens [tokens: list, kw_idx: int, raw: string] {
+  let n = ($tokens | length)
+  let name_t = (token-at $tokens (next-significant-idx $tokens ($kw_idx + 1)))
+  if $name_t.kind != "word" {
+    return { ok: false, error: "malformed structure", name: "", fields: [] }
   }
-  if ($head | str contains "extends") {
-    return { ok: false, error: "extends refused in statements" }
+  mut j = (next-significant-idx $tokens ($kw_idx + 2))
+  while $j < $n {
+    let u = (token-at $tokens $j)
+    if $u.kind == "word" and (is-cmd-word $u.text) { break }
+    if $u.kind == "word" and $u.text == "extends" {
+      return { ok: false, error: "extends refused", name: $name_t.text, fields: [] }
+    }
+    if $u.text == "(" or $u.text == ")" or $u.text == "[" or $u.text == "]" {
+      return { ok: false, error: "parameters refused", name: $name_t.text, fields: [] }
+    }
+    if $u.kind == "sym" and $u.text == ":=" {
+      return { ok: false, error: "field default refused", name: $name_t.text, fields: [] }
+    }
+    if $u.kind == "word" and $u.text == "where" {
+      $j = (next-significant-idx $tokens ($j + 1))
+      break
+    }
+    $j = $j + 1
   }
-  if ($head | str contains "[") {
-    return { ok: false, error: "indexed inductive refused in statements" }
+
+  mut fields = []
+  while $j < $n {
+    if not (is-structure-field-start $tokens $j $n) { break }
+    let fn_t = (token-at $tokens $j)
+    let fn = $fn_t.text
+    mut k = $j + 2
+    while $k < $n {
+      if (is-structure-field-start $tokens $k $n) { break }
+      let u = (token-at $tokens $k)
+      if $u.kind == "word" and (is-cmd-word $u.text) { break }
+      if $u.kind == "sym" and $u.text == ":=" {
+        return { ok: false, error: $"field default refused: ($name_t.text)", name: $name_t.text, fields: [] }
+      }
+      $k = $k + 1
+    }
+    let type_from = (token-at $tokens ($j + 2)).start
+    let type_to = if $k <= ($j + 2) { type_from } else { (token-end (token-at $tokens ($k - 1))) }
+    let ft = (type-text-from-tokens $raw $type_from $type_to)
+    $fields = ($fields | append { name: $fn, type: $ft })
+    $j = $k
   }
-  let name = (decl-name-from-head $head "inductive")
-  mut ctors = []
-  for line in ($lines | skip 1) {
-    let l = ($line | str trim)
-    if $l == "" { continue }
-    if ($l | str starts-with "|") {
-      let p = (parse-ctor-line $l)
-      if not $p.ok { return $p }
-      $ctors = ($ctors | append $p.ctor)
-    } else { break }
-  }
-  { ok: true, name: $name, ctors: $ctors, error: "" }
+  { ok: true, error: "", name: $name_t.text, fields: $fields }
 }
 
-def parse-structure-stmt [block: string] {
-  let lines = ($block | lines)
-  let head = ($lines | first | str trim)
-  if ($head | str contains "(") { return { ok: false, error: "structure parameters refused" } }
-  if ($head | str contains "extends") { return { ok: false, error: "extends refused in statements" } }
-  let name = (decl-name-from-head $head "structure")
-  mut fields = []
-  for line in ($lines | skip 1) {
-    let l = ($line | str trim)
-    if $l == "" { continue }
-    if ($l | str contains ":=") {
-      return { ok: false, error: "field default refused in statements" }
-    }
-    if ($l | str contains ":") {
-      let parts = ($l | split row ":")
-      let fn = ($parts | first | str trim)
-      let ft = ($parts | skip 1 | str join ":" | str trim)
-      $fields = ($fields | append { name: $fn, type: $ft })
-    } else { break }
+def parse-type-decl [tokens: list, kw_idx: int, raw: string, kind: string] {
+  if $kind == "inductive" {
+    parse-inductive-tokens $tokens $kw_idx $raw
+  } else {
+    parse-structure-tokens $tokens $kw_idx $raw
   }
-  { ok: true, name: $name, fields: $fields, error: "" }
+}
+
+def parse-type-decl-from-block [block: string, kind: string] {
+  let lex = (lex-tokens $block)
+  if not $lex.ok { return { ok: false, error: $lex.error, name: "", ctors: [], fields: [] } }
+  let tokens = $lex.tokens
+  let n = ($tokens | length)
+  mut i = 0
+  while $i < $n {
+    let d = (is-decl-start $tokens $i)
+    if $d.start and $d.kw == $kind {
+      let p = (parse-type-decl $tokens $d.idx $block $kind)
+      if $kind == "inductive" {
+        return $p
+      }
+      return $p
+    }
+    $i = $i + 1
+  }
+  { ok: false, error: $"no ($kind) in block", name: "", ctors: [], fields: [] }
 }
 
 def ctors-equal [a: list, b: list] {
@@ -387,107 +577,24 @@ def fields-equal [a: list, b: list] {
   true
 }
 
-def find-code-site-chars [cs: list, kw: string, name: string] {
-  let needle = $"($kw) ($name)"
-  let nlen = (($needle | split chars) | length)
-  let n = (chars-len $cs)
-  if $nlen == 0 or $n < $nlen { return [] }
-  mut hits = []
-  for abs in 0..($n - $nlen) {
-    if (chars-slice $cs $abs $nlen) != $needle { continue }
-    let ok_before = if $abs == 0 { true } else {
-      let before = (chars-at $cs ($abs - 1))
-      ($before == " " or $before == "\n" or $before == "\r" or $before == "\t")
-    }
-    if $ok_before { $hits = ($hits | append $abs) }
-  }
-  $hits
-}
-
-def find-code-site [text: string, kw: string, name: string] {
-  find-code-site-chars ($text | split chars) $kw $name
-}
-
-def skip-ws-comments-chars [cs: list, pos: int] {
-  let n = (chars-len $cs)
-  mut i = $pos
-  while $i < $n {
-    let rest = (chars-rest $cs $i)
-    if ($rest =~ '^[\s]+') {
-      let m = ($rest | parse -r '^(?P<w>\s+)')
-      $i = $i + (($m | get 0 | get w) | str length)
-      continue
-    }
-    if ($rest | str starts-with "--") {
-      while $i < $n and (chars-at $cs $i) != "\n" { $i = $i + 1 }
-      continue
-    }
-    if ($rest | str starts-with "/-") {
-      let adv = if ($rest | str starts-with "/-!") { 3 } else { 2 }
-      $i = $i + $adv
-      mut depth = 1
-      while $i < $n and $depth > 0 {
-        let r2 = (chars-rest $cs $i)
-        if ($r2 | str starts-with "/-") {
-          $depth = $depth + 1
-          $i = $i + 2
-        } else if ($r2 | str starts-with "-/") {
-          $depth = $depth - 1
-          $i = $i + 2
-        } else {
-          $i = $i + 1
-        }
-      }
-      continue
-    }
-    break
-  }
-  $i
-}
-
-def read-token-after-span [text: string, pos: int] {
-  let cs = ($text | split chars)
-  let at = (skip-ws-comments-chars $cs $pos)
-  let tokens = (lex-tokens $text).tokens
-  for t in $tokens {
-    if $t.start >= $at and $t.kind != "newline" {
-      return $t
-    }
-  }
-  { kind: "eof", text: "", start: -1 }
-}
-
 def check-banned-tokens [tokens: list] {
   mut errs = []
   let n = ($tokens | length)
   mut i = 0
   while $i < $n {
     let t = (token-at $tokens $i)
+    if $t.kind == "string" or $t.kind == "char" {
+      $i = $i + 1
+      continue
+    }
     if $t.kind == "hashcmd" {
       $errs = ($errs | append "banned # command in spec")
     }
     if $t.kind == "sym" and $t.text == "@[" {
       $errs = ($errs | append 'banned token: @[')
     }
-    if $t.kind == "word" {
-      if ($t.text in $BANNED) {
-        $errs = ($errs | append $"banned token: ($t.text)")
-      }
-      if $t.text == "instance" {
-        $errs = ($errs | append "banned token: instance")
-      }
-      if $t.text == "deriving" {
-        mut j = $i + 1
-        while $j < $n {
-          let u = (token-at $tokens $j)
-          if $u.kind == "newline" { break }
-          if $u.kind == "word" and $u.text == "instance" {
-            $errs = ($errs | append "banned token: instance")
-            break
-          }
-          $j = $j + 1
-        }
-      }
+    if $t.kind == "word" and ($t.text in $BANNED) {
+      $errs = ($errs | append $"banned token: ($t.text)")
     }
     $i = $i + 1
   }
@@ -513,7 +620,8 @@ def check-imports-opens-tokens [tokens: list, ns: string] {
       mut j = $i + 1
       while $j < $n {
         let u = (token-at $tokens $j)
-        if $u.kind == "newline" { break }
+        if $u.kind == "eof" { break }
+        if $u.kind == "word" and (is-cmd-word $u.text) { break }
         if $u.kind == "word" and not ($u.text in $OPEN_STOP) {
           if $u.text != "Lean" and $u.text != $ns {
             $errs = ($errs | append $"open not allowed: ($u.text)")
@@ -529,49 +637,17 @@ def check-imports-opens-tokens [tokens: list, ns: string] {
 
 def namespace-name-tokens [tokens: list] {
   mut names = []
-  for t in $tokens {
-    if $t.kind == "word" and $t.text == "namespace" {
-      # next significant word
-    }
-  }
-  mut i = 0
   let n = ($tokens | length)
+  mut i = 0
   while $i < $n {
     let t = (token-at $tokens $i)
     if $t.kind == "word" and $t.text == "namespace" {
-      let nm = (token-at $tokens (skip-to-significant $tokens ($i + 1)))
+      let nm = (token-at $tokens (next-significant-idx $tokens ($i + 1)))
       if $nm.kind == "word" { $names = ($names | append $nm.text) }
     }
     $i = $i + 1
   }
   $names
-}
-
-def is-decl-start [tokens: list, i: int] {
-  let t = (token-at $tokens $i)
-  if $t.kind != "word" { return { start: false, kw: "", name: "", idx: $i } }
-  if ($t.text in $DECL_KW) {
-    let nm = (token-at $tokens (skip-to-significant $tokens ($i + 1)))
-    if $nm.kind == "word" {
-      return { start: true, kw: $t.text, name: $nm.text, idx: $i }
-    }
-  }
-  if ($t.text in $DECL_MODS) or $t.text == "private" {
-    mut j = $i + 1
-    while $j < ($tokens | length) {
-      let u = (token-at $tokens $j)
-      if $u.kind == "newline" { break }
-      if $u.kind == "word" and ($u.text in $DECL_MODS) { $j = $j + 1; continue }
-      if $u.kind == "word" and ($u.text in $DECL_KW) {
-        let nm = (token-at $tokens (skip-to-significant $tokens ($j + 1)))
-        if $nm.kind == "word" {
-          return { start: true, kw: $u.text, name: $nm.text, idx: $j }
-        }
-      }
-      break
-    }
-  }
-  { start: false, kw: "", name: "", idx: $i }
 }
 
 def collect-decl-final-names [tokens: list] {
@@ -590,171 +666,35 @@ def collect-decl-final-names [tokens: list] {
   $names
 }
 
+def theorem-is-private [tokens: list, decl_idx: int] {
+  mut j = $decl_idx - 1
+  while $j >= 0 {
+    let p = (token-at $tokens $j)
+    if $p.kind == "word" and $p.text == "private" { return true }
+    if $p.kind == "word" and ($p.text in $DECL_MODS) { $j = $j - 1; continue }
+    break
+  }
+  false
+}
+
 def collect-spec-theorems [tokens: list] {
   mut out = []
   let n = ($tokens | length)
   mut i = 0
   while $i < $n {
-    let t = (token-at $tokens $i)
-    if $t.kind == "word" and $t.text == "private" {
-      let j = (skip-to-significant $tokens ($i + 1))
-      let u = (token-at $tokens $j)
-      if $u.kind == "word" and $u.text == "theorem" {
-        let nm = (token-at $tokens (skip-to-significant $tokens ($j + 1)))
-        if $nm.kind == "word" {
-          $out = ($out | append { name: $nm.text, private: true, pos: $j })
-          $i = $j + 1
-          continue
-        }
-      }
-    }
-    if $t.kind == "word" and $t.text == "theorem" {
-      let nm = (token-at $tokens (skip-to-significant $tokens ($i + 1)))
-      if $nm.kind == "word" {
-        $out = ($out | append { name: $nm.text, private: false, pos: $i })
-        $i = $i + 1
-        continue
-      }
-    }
-    $i = $i + 1
-  }
-  $out
-}
-
-def tokens-until-newline [tokens: list, start: int] {
-  mut out = []
-  mut i = $start
-  let n = ($tokens | length)
-  while $i < $n {
-    let t = (token-at $tokens $i)
-    if $t.kind == "newline" { break }
-    $out = ($out | append $t)
-    $i = $i + 1
-  }
-  $out
-}
-
-def header-refuses-shape [hline: list] {
-  mut errs = []
-  for t in $hline {
-    if $t.kind == "word" and $t.text == "extends" {
-      $errs = ($errs | append "extends refused")
-    }
-    if $t.text == "(" or $t.text == ")" {
-      $errs = ($errs | append "parameters refused")
-    }
-    if $t.text == "[" or $t.text == "]" {
-      $errs = ($errs | append "indexed type refused")
-    }
-  }
-  $errs
-}
-
-def parse-inductive-from-tokens [tokens: list, kw_idx: int, raw: string] {
-  let cs = ($raw | split chars)
-  let name_t = (token-at $tokens (skip-to-significant $tokens ($kw_idx + 1)))
-  if $name_t.kind != "word" {
-    return { ok: false, error: "malformed inductive", name: "", ctors: [] }
-  }
-  mut i = (skip-to-significant $tokens ($kw_idx + 2))
-  let hline = (tokens-until-newline $tokens $kw_idx)
-  let shape_errs = (header-refuses-shape $hline)
-  if not ($shape_errs | is-empty) {
-    return { ok: false, error: ($shape_errs | first), name: $name_t.text, ctors: [] }
-  }
-  let w0 = (token-at $tokens $i)
-  if $w0.kind == "word" and $w0.text == "where" {
-    $i = (skip-to-significant $tokens ($i + 1))
-  }
-  mut ctors = []
-  let n = ($tokens | length)
-  while $i < $n {
-    let t = (token-at $tokens $i)
-    if $t.kind == "newline" { $i = $i + 1; continue }
-    if $t.kind == "word" and $t.text == "deriving" { break }
-    if $t.kind == "word" and $t.text == "where" {
-      $i = (skip-to-significant $tokens ($i + 1))
+    let d = (is-decl-start $tokens $i)
+    if $d.start and $d.kw == "theorem" {
+      $out = ($out | append {
+        name: $d.name
+        private: (theorem-is-private $tokens $d.idx)
+        idx: $d.idx
+      })
+      $i = $d.idx + 1
       continue
     }
-    if not ($t.kind == "other" and $t.text == "|") {
-      if $t.kind == "word" and ($t.text in $DECL_KW) { break }
-      if $t.kind == "word" and $t.text == "end" { break }
-      break
-    }
-    let line_start = (token-at $tokens $i).start
-    mut j = $i + 1
-    mut saw_arrow = false
-    mut ctor_name = ""
-    mut line_end = $line_start
-    while $j < $n {
-      let u = (token-at $tokens $j)
-      if $u.kind == "newline" { break }
-      $line_end = $u.start + (($u.text | split chars) | length)
-      if $u.kind == "sym" and ($u.text == "→" or $u.text == "->" or $u.text == ":=") {
-        if $u.text != ":=" { $saw_arrow = true }
-      }
-      if $ctor_name == "" and $u.kind == "word" { $ctor_name = $u.text }
-      $j = $j + 1
-    }
-    if $saw_arrow {
-      return { ok: false, error: $"arrow-style constructor refused: ($ctor_name)", name: $name_t.text, ctors: [] }
-    }
-    let line = (chars-slice $cs $line_start ($line_end - $line_start))
-    let p = (parse-ctor-line $line)
-    if not $p.ok { return { ok: false, error: $p.error, name: $name_t.text, ctors: [] } }
-    $ctors = ($ctors | append $p.ctor)
-    $i = $j
+    $i = $i + 1
   }
-  { ok: true, error: "", name: $name_t.text, ctors: $ctors }
-}
-
-def parse-structure-from-tokens [tokens: list, kw_idx: int, raw: string] {
-  let cs = ($raw | split chars)
-  let name_t = (token-at $tokens (skip-to-significant $tokens ($kw_idx + 1)))
-  if $name_t.kind != "word" {
-    return { ok: false, error: "malformed structure", name: "", fields: [] }
-  }
-  let hline = (tokens-until-newline $tokens $kw_idx)
-  let shape_errs = (header-refuses-shape $hline)
-  if not ($shape_errs | is-empty) {
-    return { ok: false, error: ($shape_errs | first), name: $name_t.text, fields: [] }
-  }
-  mut fields = []
-  let n = ($tokens | length)
-  mut i = (skip-to-significant $tokens ($kw_idx + 2))
-  let sw = (token-at $tokens $i)
-  if $sw.kind == "word" and $sw.text == "where" {
-    $i = (skip-to-significant $tokens ($i + 1))
-  }
-  while $i < $n {
-    let t = (token-at $tokens $i)
-    if $t.kind == "newline" { $i = $i + 1; continue }
-    if $t.kind == "word" and ($t.text in ($DECL_KW | append ["end" "deriving"])) { break }
-    if $t.kind != "word" { break }
-    let fn = $t.text
-    let colon = (token-at $tokens ($i + 1))
-    if not ($colon.text == ":") { break }
-    let line_start = $t.start
-    mut j = $i + 1
-    mut line_end = $line_start
-    mut saw_default = false
-    while $j < $n {
-      let u = (token-at $tokens $j)
-      if $u.kind == "newline" { break }
-      $line_end = $u.start + (($u.text | split chars) | length)
-      if $u.kind == "sym" and $u.text == ":=" { $saw_default = true }
-      $j = $j + 1
-    }
-    if $saw_default {
-      return { ok: false, error: $"field default refused: ($name_t.text)", name: $name_t.text, fields: [] }
-    }
-    let line = (chars-slice $cs $line_start ($line_end - $line_start))
-    let ci = ($line | str index-of ":")
-    let ft = if $ci == null { "" } else { ($line | str substring ($ci + 1).. | str trim) }
-    $fields = ($fields | append { name: $fn, type: $ft })
-    $i = $j
-  }
-  { ok: true, error: "", name: $name_t.text, fields: $fields }
+  $out
 }
 
 def scan-all-spec-types [tokens: list, raw: string] {
@@ -762,22 +702,25 @@ def scan-all-spec-types [tokens: list, raw: string] {
   let n = ($tokens | length)
   mut i = 0
   while $i < $n {
-    let t = (token-at $tokens $i)
-    if $t.kind == "word" and $t.text == "inductive" {
-      let p = (parse-inductive-from-tokens $tokens $i $raw)
-      $decls = ($decls | append { kind: "inductive", result: $p })
-      $i = $i + 1
-      continue
-    }
-    if $t.kind == "word" and $t.text == "structure" {
-      let p = (parse-structure-from-tokens $tokens $i $raw)
-      $decls = ($decls | append { kind: "structure", result: $p })
-      $i = $i + 1
+    let d = (is-decl-start $tokens $i)
+    if $d.start and ($d.kw == "inductive" or $d.kw == "structure") {
+      let p = (parse-type-decl $tokens $d.idx $raw $d.kw)
+      $decls = ($decls | append { kind: $d.kw, result: $p })
+      $i = $d.idx + 1
       continue
     }
     $i = $i + 1
   }
   $decls
+}
+
+def match-frozen-span [spec_raw: string, spec_cs: list, decl_start: int, frozen: string, label: string] {
+  let flen = (($frozen | split chars) | length)
+  if (chars-slice $spec_cs $decl_start $flen) != $frozen {
+    return { ok: false, error: $"($label) mismatch" }
+  }
+  let end_pos = $decl_start + $flen
+  { ok: true, error: "", end_pos: $end_pos }
 }
 
 def run-lean-sync [statements_path: string, spec_path: string] {
@@ -818,11 +761,10 @@ def run-lean-sync [statements_path: string, spec_path: string] {
   $refusals = ($refusals | append (check-imports-opens-tokens $tokens $ns))
 
   let decls = (collect-decl-final-names $tokens)
-  let dup = ($decls | group-by name | columns | where {|k|
-    (($decls | where {|d| $d.name == $k} | length) > 1)
-  })
-  for d in $dup {
-    $refusals = ($refusals | append $"duplicate final name: ($d)")
+  for d in ($decls | group-by name | columns) {
+    if (($decls | where {|x| $x.name == $d} | length) > 1) {
+      $refusals = ($refusals | append $"duplicate final name: ($d)")
+    }
   }
 
   mut law_names = []
@@ -854,23 +796,16 @@ def run-lean-sync [statements_path: string, spec_path: string] {
       } else { false }
     } | first)
     if $stmt_block != null {
-      if $td.kind == "inductive" {
-        let sp = (parse-inductive-stmt $stmt_block)
-        if not $sp.ok {
-          $refusals = ($refusals | append $sp.error)
-        } else {
-          if not (ctors-equal $sp.ctors $p.ctors) {
-            $refusals = ($refusals | append $"inductive ($p.name) mismatch")
-          }
+      let sp = (parse-type-decl-from-block $stmt_block $td.kind)
+      if not $sp.ok {
+        $refusals = ($refusals | append $sp.error)
+      } else if $td.kind == "inductive" {
+        if not (ctors-equal $sp.ctors $p.ctors) {
+          $refusals = ($refusals | append $"inductive ($p.name) mismatch")
         }
       } else {
-        let sp = (parse-structure-stmt $stmt_block)
-        if not $sp.ok {
-          $refusals = ($refusals | append $sp.error)
-        } else {
-          if not (fields-equal $sp.fields $p.fields) {
-            $refusals = ($refusals | append $"structure ($p.name) mismatch")
-          }
+        if not (fields-equal $sp.fields $p.fields) {
+          $refusals = ($refusals | append $"structure ($p.name) mismatch")
         }
       }
     }
@@ -884,38 +819,39 @@ def run-lean-sync [statements_path: string, spec_path: string] {
     }
     if $k == "theorem" {
       let nm = (decl-name-from-head (($b | lines | first) | str trim) "theorem")
-      let sites = (find-code-site $spec_raw "theorem" $nm)
+      let sites = (find-decls $tokens "theorem" $nm)
       if ($sites | length) != 1 {
         $refusals = ($refusals | append $"theorem ($nm) missing or duplicated in spec")
         continue
       }
       let site = ($sites | first)
-      let flen = (($b | split chars) | length)
-      if (chars-slice $spec_cs $site $flen) != $b {
+      let m = (match-frozen-span $spec_raw $spec_cs $site.start $b $"law statement")
+      if not $m.ok {
         $refusals = ($refusals | append $"law statement mismatch: ($nm)")
         continue
       }
-      let tok = (read-token-after-span $spec_raw ($site + $flen))
+      let tok = (first-token-at-or-after $tokens $m.end_pos)
       if $tok.text != ":=" {
         $refusals = ($refusals | append $"law ($nm) not followed by :=")
       }
     } else if $k == "def" {
       let nm = (decl-name-from-head (($b | lines | first) | str trim) "def")
-      let sites = (find-code-site $spec_raw "def" $nm)
+      let sites = (find-decls $tokens "def" $nm)
       if ($sites | length) != 1 {
         $refusals = ($refusals | append $"frozen helper ($nm) missing or duplicated in spec")
         continue
       }
       let site = ($sites | first)
-      let flen = (($b | split chars) | length)
-      if (chars-slice $spec_cs $site $flen) != $b {
+      let m = (match-frozen-span $spec_raw $spec_cs $site.start $b "helper")
+      if not $m.ok {
         $refusals = ($refusals | append $"helper mismatch: ($nm)")
         continue
       }
-      let tok = (read-token-after-span $spec_raw ($site + $flen))
+      let tok = (first-token-at-or-after $tokens $m.end_pos)
       if $tok.kind == "eof" { continue }
-      if not ($tok.text in $TOP_AFTER_HELPER) and $tok.kind != "sym" {
-        if $tok.text == "/-" { continue }
+      if $tok.kind == "sym" or $tok.kind == "other" {
+        $refusals = ($refusals | append $"helper ($nm) not closed before ($tok.text)")
+      } else if $tok.kind == "word" and not ($tok.text in $TOP_AFTER_HELPER) {
         $refusals = ($refusals | append $"helper ($nm) not closed before ($tok.text)")
       }
     }

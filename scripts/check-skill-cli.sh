@@ -1853,7 +1853,7 @@ run_lean_sync() {
 bridle_stmt="$bezel_root/spec/bridle_verdict.statements.lean"
 bridle_spec="$bezel_root/spec/bridle_verdict.lean"
 payload_stmt="$gp_repo/payload/statements.lean"
-payload_spec="$bezel_root/spec/demo_payload.lean"
+payload_spec="$bezel_root/tests/goal-pack/payload/demo_payload.lean"
 [[ -f "$bridle_stmt" ]] || fail "missing $bridle_stmt"
 [[ -f "$payload_stmt" && -f "$payload_spec" ]] || fail "missing payload statements or spec"
 
@@ -1872,7 +1872,7 @@ PY
 run_lean_sync "$work/out" 0 "$bridle_stmt" "$bridle_spec"
 run_lean_sync "$work/out" 0 "$payload_stmt" "$payload_spec"
 
-perl -e 'alarm shift; exec @ARGV' 600 bash "$gp_repo/lean-sync/run-lean-sync-plants.sh" \
-  || fail "lean-sync plants failed or timed out"
+bash "$gp_repo/lean-sync/run-lean-sync-plants.sh" \
+  || fail "lean-sync plants failed"
 
 echo "check-skill-cli: ok"

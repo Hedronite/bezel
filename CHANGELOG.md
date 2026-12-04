@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **goal-pack statements sync (G3).** `lean-sync.nu` compares committed `statements.lean` to the product spec with one envelope line and a non-zero process exit on any refusal. CI elaborates `spec/demo_payload.lean` and runs sync on bridle and payload pairs; `scripts/check-skill-cli.sh` covers plants and bridle render drift.
+- **goal-pack statements sync (G3).** `lean-sync.nu` compares committed `statements.lean` to the Lean spec with one envelope line and a non-zero process exit on any refusal. CI elaborates `tests/goal-pack/payload/demo_payload.lean` and runs sync on bridle and payload pairs; `scripts/check-skill-cli.sh` covers plants (python3 patches, no perl) and bridle render drift.
 - **Lean corpus in CI.** GitHub Actions runs `scripts/lean-corpus-check.sh` with Lean 4.35.0 from a pinned `nixpkgs` revision (`github:NixOS/nixpkgs/2786a2a72088ecf32aea5b3ec52099e6a7cff78f#lean4`). No `flake.lock` change and no new flake input.
 - **Phantom skill, W18.** Re-copied byte for byte from Phantom `main` at `f42860a366fd3249252c1668231d5dadbd70d808`. The skill covers TypeScript trees as well as Rust and Go: TypeScript names use `.` (`pkg.Func`, `Type.method`, `@scope/pkg::Symbol`, `file.ts::Type.method`) and displays read back as given. Rust and Go rules are unchanged. `phantom.nu` stays mode 755, as in Phantom.
 - **`tops-verify`, TypeScript trees.** Step 1 (`phantomq diff-impact`) now covers Rust, Go, and TypeScript trees, with the name forms the `phantom` skill documents. The gate table is unchanged (`cargo-tops gate`, `gotops gate`, `webtops gate`), and the recipe stays outside `phantom.nu`.

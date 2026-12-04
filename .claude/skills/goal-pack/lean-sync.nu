@@ -348,8 +348,9 @@ def parse-one-field [s: string] {
 
 def find-code-site-chars [cs: list, kw: string, name: string] {
   let needle = $"($kw) ($name)"
-  let nlen = ($needle | split chars | length)
+  let nlen = (($needle | split chars) | length)
   let n = (chars-len $cs)
+  if $nlen == 0 or $n < $nlen { return [] }
   mut hits = []
   for abs in 0..($n - $nlen) {
     if (chars-slice $cs $abs $nlen) != $needle { continue }
@@ -357,9 +358,7 @@ def find-code-site-chars [cs: list, kw: string, name: string] {
       let before = (chars-at $cs ($abs - 1))
       ($before == " " or $before == "\n" or $before == "\r" or $before == "\t")
     }
-    if $ok_before {
-      $hits = ($hits | append $abs)
-    }
+    if $ok_before { $hits = ($hits | append $abs) }
   }
   $hits
 }

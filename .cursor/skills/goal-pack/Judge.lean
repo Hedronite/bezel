@@ -27,8 +27,6 @@ abbrev J := StateT (Array String) IO
 def refuse (code detail : String) : J Unit :=
   modify (·.push s!"REFUSE {code}: {(detail.replace "\n" " ").replace "\r" " "}")
 
-def refused : J Bool := return !(← get).isEmpty
-
 def allowedAxioms : List Name := [``propext, ``Classical.choice, ``Quot.sound]
 def reservedPrefixes : List String := ["Law_", "Example_", "Sig_", "Domain_", "Unreached_"]
 def derivedClasses : List String := ["DecidableEq", "Repr", "Inhabited"]

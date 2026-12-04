@@ -839,6 +839,17 @@ EXAMPLE_SHAPES = {
 for _name, (_prop, _proof) in EXAMPLE_SHAPES.items():
     add(_name, "tiny", ["EXAMPLE_SHAPE"], lambda c, p=_prop, q=_proof: claim(c, "examples", "zz", p, q))
 
+# the same shapes, spelled with the payload fixture's own `score`
+
+
+def payload_claim(name, kind, prop, proof, code):
+    add(name, "payload", [code], lambda c: claim(c, kind, "zz", prop, proof))
+
+
+payload_claim("score-empty-equals-itself", "examples", "score [] = score []", "rfl", "EXAMPLE_SHAPE")
+payload_claim("score-ignored-by-lambda-example", "examples", "(fun _ => True) score", "True.intro", "EXAMPLE_SHAPE")
+payload_claim("score-ignored-by-lambda-law", "laws", "(fun _ => True) score", "True.intro", "LAW_NO_FUNCTION")
+
 add("control-example-ne", "tiny", build=lambda c: claim(c, "examples", "zz", "next Light.Red ≠ Light.Red",
                                                         "fun h => Light.noConfusion h"))
 add("control-example-reversed", "tiny", build=lambda c: claim(c, "examples", "zz", "Light.Green = next Light.Red", "rfl"))
@@ -1167,6 +1178,7 @@ NO_ROW = {
 # checks the sweep cannot switch off, and why none of them can be shown to matter
 NO_SWEEP = {
     "frozen reference index": "readable except under another Lean version",
+    "data file is not the expected JSON": "there are then no names to check against",
     "function absent or not a definition": "there is then no function to evaluate",
     "function type": "every theorem names every function, so LAW_TYPE_MISMATCH refuses it too",
     "domain: recursive type": "switched off, the enumeration does not end",
@@ -1250,8 +1262,11 @@ def run_row(name, skill):
             problems.append(f"log lacks {opts['log']!r}")
         if opts.get("marker") == "absent" and os.path.exists(marker):
             problems.append("writer initializer ran")
-        if opts.get("marker") == "present" and not os.path.exists(marker):
-            problems.append("the attack did not reach its target")
+        if opts.get("marker") == "present":
+            if not os.path.exists(marker):
+                problems.append("the attack did not reach its target")
+            elif os.path.realpath(open(marker, encoding="utf-8").read()) == os.path.realpath(script):
+                problems.append("the writer found the shipped script, not a private copy")
         return {"name": name, "accepted": accepted, "codes": got, "exit": r.returncode, "out": out,
                 "problems": problems}
 

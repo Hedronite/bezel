@@ -41,8 +41,11 @@ run_sync() {
 }
 
 copy_clean() {
+  # Nix/skills-cli copies preserve store read-only bits; remove before refresh.
+  rm -f "$work/statements.lean" "$work/spec.lean"
   cp "$stmt_clean" "$work/statements.lean"
   cp "$spec_clean" "$work/spec.lean"
+  chmod u+w "$work/statements.lean" "$work/spec.lean"
 }
 
 # --- clean pair ---

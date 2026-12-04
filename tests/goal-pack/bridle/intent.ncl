@@ -33,82 +33,97 @@
       ], returns = "Verdict" },
     ],
     laws = [
-    { id = "B1", name = "shadow_never_go",
-      binders = [{ name = "mode", type = "Mode" }, { name = "effect", type = "EffectKind" }, { name = "findings", type = "Findings" }, { name = "gate", type = "GateState" }, { name = "judgment", type = "Judgment" }],
-      given = ["h: mode = Mode.Shadow"],
-      says = "Quantified law shadow_never_go.",
-      lean = m%"
-theorem shadow_never_go (mode : Mode) (effect : EffectKind) (findings : Findings) (gate : GateState)
-    (judgment : Judgment) (h : mode = Mode.Shadow) :
+      { id = "B1", name = "shadow_never_go",
+        says = "In shadow mode the verdict is never Go.",
+        lean = m%"
+∀ (mode : Mode) (effect : EffectKind) (findings : Findings)
+    (gate : GateState) (judgment : Judgment),
+  mode = Mode.Shadow →
     decide mode effect findings gate judgment ≠ Verdict.Go
 "% },
-    { id = "B2", name = "secret_active_always_hold",
-      binders = [{ name = "mode", type = "Mode" }, { name = "findings", type = "Findings" }, { name = "gate", type = "GateState" }, { name = "judgment", type = "Judgment" }],
-      given = ["h: mode = Mode.Active"],
-      says = "Quantified law secret_active_always_hold.",
-      lean = m%"
-theorem secret_active_always_hold (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment)
-    (h : mode = Mode.Active) :
+      { id = "B2", name = "secret_active_always_hold",
+        says = "In active mode a secret effect is always held.",
+        lean = m%"
+∀ (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment),
+  mode = Mode.Active →
     decide mode EffectKind.Secret findings gate judgment = Verdict.Hold
 "% },
-    { id = "B3", name = "external_never_go",
-      binders = [{ name = "mode", type = "Mode" }, { name = "findings", type = "Findings" }, { name = "gate", type = "GateState" }, { name = "judgment", type = "Judgment" }],
-      given = ["h: mode = Mode.Active"],
-      says = "Quantified law external_never_go.",
-      lean = m%"
-theorem external_never_go (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment)
-    (h : mode = Mode.Active) :
+      { id = "B3", name = "external_never_go",
+        says = "In active mode an external irreversible effect never gets Go.",
+        lean = m%"
+∀ (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment),
+  mode = Mode.Active →
     decide mode EffectKind.ExternalIrreversible findings gate judgment ≠ Verdict.Go
 "% },
-    { id = "B4", name = "out_of_scope_never_go",
-      binders = [{ name = "mode", type = "Mode" }, { name = "findings", type = "Findings" }, { name = "gate", type = "GateState" }, { name = "judgment", type = "Judgment" }],
-      given = ["h: mode = Mode.Active"],
-      says = "Quantified law out_of_scope_never_go.",
-      lean = m%"
-theorem out_of_scope_never_go (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment)
-    (h : mode = Mode.Active) :
+      { id = "B4", name = "out_of_scope_never_go",
+        says = "In active mode a write outside scope never gets Go.",
+        lean = m%"
+∀ (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment),
+  mode = Mode.Active →
     decide mode EffectKind.WriteOutOfScope findings gate judgment ≠ Verdict.Go
 "% },
-    { id = "B5", name = "blocking_findings_active_hold",
-      binders = [{ name = "mode", type = "Mode" }, { name = "effect", type = "EffectKind" }, { name = "gate", type = "GateState" }, { name = "judgment", type = "Judgment" }],
-      given = ["h: mode = Mode.Active"],
-      says = "Quantified law blocking_findings_active_hold.",
-      lean = m%"
-theorem blocking_findings_active_hold (mode : Mode) (effect : EffectKind) (gate : GateState) (judgment : Judgment)
-    (h : mode = Mode.Active) :
+      { id = "B5", name = "blocking_findings_active_hold",
+        says = "In active mode blocking findings always give Hold.",
+        lean = m%"
+∀ (mode : Mode) (effect : EffectKind) (gate : GateState) (judgment : Judgment),
+  mode = Mode.Active →
     decide mode effect Findings.Blocking gate judgment = Verdict.Hold
 "% },
-    { id = "B6", name = "unpassed_gate_never_go",
-      binders = [{ name = "mode", type = "Mode" }, { name = "effect", type = "EffectKind" }, { name = "findings", type = "Findings" }, { name = "gate", type = "GateState" }, { name = "judgment", type = "Judgment" }],
-      given = ["h: mode = Mode.Active", "hg: gate ≠ GateState.Passed"],
-      says = "Quantified law unpassed_gate_never_go.",
-      lean = m%"
-theorem unpassed_gate_never_go (mode : Mode) (effect : EffectKind) (findings : Findings) (gate : GateState)
-    (judgment : Judgment) (h : mode = Mode.Active) (hg : gate ≠ GateState.Passed) :
+      { id = "B6", name = "unpassed_gate_never_go",
+        says = "In active mode a gate state other than Passed never gives Go.",
+        lean = m%"
+∀ (mode : Mode) (effect : EffectKind) (findings : Findings)
+    (gate : GateState) (judgment : Judgment),
+  mode = Mode.Active → gate ≠ GateState.Passed →
     decide mode effect findings gate judgment ≠ Verdict.Go
 "% },
-    { id = "B7", name = "empty_findings_not_approval_for_mutations",
-      binders = [{ name = "mode", type = "Mode" }, { name = "effect", type = "EffectKind" }, { name = "gate", type = "GateState" }, { name = "judgment", type = "Judgment" }],
-      given = ["h: mode = Mode.Active", "he: effect ≠ EffectKind.ReadSafe", "hj: judgment = Judgment.Absent"],
-      says = "Quantified law empty_findings_not_approval_for_mutations.",
-      lean = m%"
-theorem empty_findings_not_approval_for_mutations (mode : Mode) (effect : EffectKind) (gate : GateState)
-    (judgment : Judgment) (h : mode = Mode.Active) (he : effect ≠ EffectKind.ReadSafe)
-    (hj : judgment = Judgment.Absent) :
+      { id = "B7", name = "empty_findings_not_approval_for_mutations",
+        says = "In active mode, an effect other than ReadSafe with empty findings and an absent judgment never gets Go.",
+        lean = m%"
+∀ (mode : Mode) (effect : EffectKind) (gate : GateState) (judgment : Judgment),
+  mode = Mode.Active → effect ≠ EffectKind.ReadSafe → judgment = Judgment.Absent →
     decide mode effect Findings.Empty gate judgment ≠ Verdict.Go
 "% },
-    { id = "B8", name = "local_cmd_requires_judgment_above_bar",
-      binders = [{ name = "mode", type = "Mode" }, { name = "findings", type = "Findings" }, { name = "gate", type = "GateState" }, { name = "judgment", type = "Judgment" }],
-      given = ["h: mode = Mode.Active", "hg: decide mode EffectKind.LocalCmdUnclear findings gate judgment = Verdict.Go"],
-      says = "Quantified law local_cmd_requires_judgment_above_bar.",
-      lean = m%"
-theorem local_cmd_requires_judgment_above_bar (mode : Mode) (findings : Findings) (gate : GateState)
-    (judgment : Judgment) (h : mode = Mode.Active)
-    (hg : decide mode EffectKind.LocalCmdUnclear findings gate judgment = Verdict.Go) :
-    judgment = Judgment.AboveBar
+      { id = "B8", name = "local_cmd_requires_judgment_above_bar",
+        says = "In active mode, an unclear local command gets Go only if the judgment is above the bar.",
+        lean = m%"
+∀ (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment),
+  mode = Mode.Active →
+    decide mode EffectKind.LocalCmdUnclear findings gate judgment = Verdict.Go →
+      judgment = Judgment.AboveBar
 "% },
     ],
-    corpus = { list_max = 0, cap = 500, out = "conformance/bridle_verdict.json" },
+    examples = [
+      { id = "X1", name = "active_read_above_bar_goes",
+        says = "An active read-safe effect with clear findings, a passed gate and an above-bar judgment gets Go.",
+        lean = m%"
+decide Mode.Active EffectKind.ReadSafe Findings.Clear GateState.Passed Judgment.AboveBar
+  = Verdict.Go
+"% },
+      { id = "X2", name = "shadow_read_checks",
+        says = "The same inputs in shadow mode get Check.",
+        lean = m%"
+decide Mode.Shadow EffectKind.ReadSafe Findings.Clear GateState.Passed Judgment.AboveBar
+  = Verdict.Check
+"% },
+      { id = "X3", name = "shadow_secret_holds",
+        says = "In shadow mode a secret effect with empty findings, a passed gate and an absent judgment is held.",
+        lean = m%"
+decide Mode.Shadow EffectKind.Secret Findings.Empty GateState.Passed Judgment.Absent
+  = Verdict.Hold
+"% },
+    ],
+    prose_only = [
+      { id = "N1",
+        says = "A Hold verdict is shown to the operator.",
+        why = "The function only returns a verdict; what a caller does with it is outside the module." },
+    ],
+    corpus = {
+      list_max = 0,
+      cap = 500,
+      out = "conformance/bridle_verdict.json",
+      sha256 = "ec6da00fd4add8baa42f16f0bf9a92439761e7e8d8106089f2ba471819b801dd",
+    },
     ties = [
       { impl = "bezel-bridle", repo = "Hedronite/bezel", fns = ["decide"],
         test = "crates/bezel-bridle/tests/verdict_conformance.rs" },

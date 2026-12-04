@@ -52,6 +52,16 @@ grep -qF 'TYPE_SHAPE' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document TYPE_SHAPE"
 grep -qF 'TYPE_RECURSIVE' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document TYPE_RECURSIVE"
+for code in SAYS_MISSING HELPER_UNFROZEN EXAMPLE_MISSING EXPECT_MAP_PARTIAL \
+  EXPECT_MAP_NOT_INJECTIVE EXPECT_MAP_UNKNOWN UNREACHED_UNKNOWN NAME_COLLISION NAME_RESERVED
+do
+  grep -qF "$code" "$skills/goal-pack/SKILL.md" \
+    || fail "goal-pack SKILL.md does not document $code"
+done
+for rule in partial_fixpoint 'decide +kernel' 'String.contains'; do
+  grep -qF "$rule" "$skills/goal-pack/SKILL.md" \
+    || fail "goal-pack SKILL.md does not state the writer rule about $rule"
+done
 if grep -nE '/(Users|home)/|localhost|@[A-Za-z0-9._-]+\.(com|dev|net)' \
   "$skills/goal-pack/SKILL.md" "$skills/goal-pack/law.ncl" "$skills/goal-pack/materialize.nu" \
   "$skills/goal-pack/lean-sync.nu"
@@ -1649,7 +1659,7 @@ if grep -rnE '/(Users|home)/|localhost|Obsidian|Atrium|100\.[0-9]+\.[0-9]+\.[0-9
 fi
 
 gp_lean_neg() {
-  local name=$1 pack=$2 code=$3
+  local name=$1 pack=$2 code=$3 detail=$4
   local v="$work/gp-lean-neg-$name"
   local timeout_s=${GP_LEAN_NEG_TIMEOUT:-20}
   rm -rf "$v"
@@ -1678,10 +1688,15 @@ gp_lean_neg() {
     fail "lean negative $name stderr not empty"
   fi
   gp_check "lean-neg-$name" "$work/out" 2 "$code"
+  gp_codes "lean-neg-$name" "$work/out" "$code"
+  grep -qF -- "$detail" "$work/out" \
+    || fail "lean negative $name was refused for another reason: $(cat "$work/out")"
   [[ -z "$(find "$v" -type f -print -quit 2>/dev/null)" ]] \
     || fail "lean negative $name wrote files under $v"
 }
 
+# A fixture renders its frozen module, its judge data and its SPEC section byte
+# for byte as checked in, and states its computed corpus total.
 gp_lean_export() {
   local name=$1 pack=$2 want_total=$3
   if ! "$nickel" export --format json "$pack" >"$work/out" 2>"$work/out.err"; then
@@ -1692,25 +1707,32 @@ gp_lean_export() {
     cat "$work/out.err" >&2
     fail "lean fixture $name nickel stderr not empty"
   fi
-  python3 - "$work/out" "$want_total" "$name" <<'PY'
-import json, sys
+  python3 - "$work/out" "$want_total" "$name" "$gp_repo/golden/$name" <<'PY'
+import json, pathlib, sys
 doc = json.load(open(sys.argv[1], encoding="utf-8"))
-want = int(sys.argv[2])
-name = sys.argv[3]
-corpus = [f for f in doc["files"] if f["path"].endswith("corpus.json")]
-if len(corpus) != 1:
-    raise SystemExit(f"{name}: expected one corpus.json, got {len(corpus)}")
-total = json.loads(corpus[0]["content"])["total"]
-if total != want:
-    raise SystemExit(f"{name}: total {total} != {want}")
+want, name, golden = int(sys.argv[2]), sys.argv[3], pathlib.Path(sys.argv[4])
+files = {f["path"]: f["content"] for f in doc["files"]}
+lean = {p.rsplit("/", 1)[1]: c for p, c in files.items() if f"/lean/{name}/" in p}
+expected = sorted(p.name for p in golden.iterdir() if p.name != "spec-section.md")
+if sorted(lean) != expected or len(expected) != 2:
+    raise SystemExit(f"{name}: rendered {sorted(lean)}, golden {expected}")
+for fname, content in lean.items():
+    if (golden / fname).read_text(encoding="utf-8") != content:
+        raise SystemExit(f"{name}: {fname} differs from the checked-in render")
+spec = next(c for p, c in files.items() if p.endswith(f"SPEC-{name}.md"))
+section = spec[spec.index("## Lean spec"):spec.index("## File owners")].rstrip() + "\n"
+if (golden / "spec-section.md").read_text(encoding="utf-8") != section:
+    raise SystemExit(f"{name}: the SPEC section differs from the checked-in render")
+if f"computed total: {want}\n" not in section:
+    raise SystemExit(f"{name}: corpus total is not {want}")
+rubric = next(c for p, c in files.items() if p.endswith(f"RUBRIC-{name}.md"))
+if "| L1 | QA reads every sentence beside its Lean text" not in rubric:
+    raise SystemExit(f"{name}: rubric row L1 is not the pair reading")
 fence = doc.get("fence") or {}
-if fence.get("chars", 0) > fence.get("cap", 3800):
+if fence["chars"] > min(fence["cap"], 3800):
     raise SystemExit(f"{name}: fence over cap {fence}")
-if doc["fence"]["chars"] > 3800:
-    raise SystemExit(f"{name}: fence chars over 3800")
-goal = next(f for f in doc["files"] if f["path"].endswith("GOAL-payload.md") or f["path"].endswith("GOAL-bridle.md"))
-text = goal["content"]
-if "LEAN:" not in text:
+text = next(c for p, c in files.items() if p.endswith(f"GOAL-{name}.md"))
+if "LEAN: judge passes " not in text:
     raise SystemExit(f"{name}: GOAL missing LEAN line")
 if any(ord(c) > 127 for c in text.split("```", 1)[1].split("```", 1)[0]):
     raise SystemExit(f"{name}: fence is not ASCII")
@@ -1720,89 +1742,69 @@ PY
 gp_lean_export bridle "$gp_repo/bridle/pack.ncl" 432
 gp_lean_export payload "$gp_repo/payload/pack.ncl" 3335
 
-if ! "$nickel" export --format json "$gp_repo/payload/pack.ncl" >"$work/out" 2>"$work/out.err"; then
-  cat "$work/out.err" >&2
-  fail "payload fixture nickel export failed"
-fi
-stmt=$(python3 - "$work/out" <<'PY'
-import json, sys
-doc = json.load(open(sys.argv[1], encoding="utf-8"))
-for f in doc["files"]:
-    if f["path"].endswith("lean/payload/statements.lean"):
-        print(f["content"], end="")
-        break
-else:
-    raise SystemExit("missing statements.lean")
-PY
-)
-echo "$stmt" | grep -q '^inductive Tag where' || fail "statements.lean missing inductive Tag"
-echo "$stmt" | grep -q '^def any_fail (xs : List Tag)' || fail "statements.lean missing frozen any_fail"
-echo "$stmt" | grep -q '^theorem fail_dominates' || fail "statements.lean missing fail_dominates theorem"
-
-if ! "$nickel" export --format json "$gp_repo/positive/tie-hash-owned/pack.ncl" >"$work/out" 2>"$work/out.err"; then
-  cat "$work/out.err" >&2
-  fail "tie-hash-owned positive export failed"
-fi
-
-for row in \
-  "law-unquantified:LAW_UNQUANTIFIED" \
-  "law-id-dup:LAW_ID_DUP" \
-  "type-unknown:TYPE_UNKNOWN" \
-  "spec-float:SPEC_FLOAT" \
-  "domain-too-large:DOMAIN_TOO_LARGE" \
-  "tie-missing:TIE_MISSING" \
-  "spec-unowned:SPEC_UNOWNED" \
-  "payload-float-field:SPEC_FLOAT" \
-  "type-shape:TYPE_SHAPE" \
-  "type-recursive:TYPE_RECURSIVE" \
-  "list-cycle-self:TYPE_RECURSIVE" \
-  "list-cycle-mutual:TYPE_RECURSIVE" \
-  "field-number-payload:TYPE_SHAPE" \
-  "field-number-record:TYPE_SHAPE" \
-  "empty-enum:TYPE_SHAPE" \
-  "empty-payload:TYPE_SHAPE" \
-  "empty-record:TYPE_SHAPE" \
-  "types-map-scalar:TYPE_SHAPE" \
-  "records-map-scalar:TYPE_SHAPE" \
-  "record-def-number:TYPE_SHAPE" \
-  "record-def-bool:TYPE_SHAPE" \
-  "record-def-array:TYPE_SHAPE" \
-  "record-def-null:TYPE_SHAPE" \
-  "record-def-string:TYPE_SHAPE" \
-  "type-def-number:TYPE_SHAPE" \
-  "type-def-bool:TYPE_SHAPE" \
-  "type-def-null:TYPE_SHAPE" \
-  "type-def-string:TYPE_SHAPE"
-do
-  dir=${row%%:*}
-  code=${row##*:}
-  gp_lean_neg "$dir" "$gp_repo/negative/$dir/pack.ncl" "$code"
+# Every negative is one change to one of these, so each base must export.
+for dir in small tie-hash-owned record-valid record-field-bool; do
+  if ! "$nickel" export --format json "$gp_repo/positive/$dir/pack.ncl" >"$work/out" 2>"$work/out.err"; then
+    cat "$work/out.err" >&2
+    fail "positive $dir export failed"
+  fi
 done
 
-if ! "$nickel" export --format json "$gp_repo/positive/record-valid/pack.ncl" >"$work/out" 2>"$work/out.err"; then
-  cat "$work/out.err" >&2
-  fail "record-valid nickel export failed"
-fi
-python3 - "$work/out" <<'PY'
-import json, sys
-doc = json.load(open(sys.argv[1], encoding="utf-8"))
-corpus = [f for f in doc["files"] if f["path"].endswith("corpus.json")]
-if len(corpus) != 1:
-    raise SystemExit(f"record-valid: expected one corpus.json, got {len(corpus)}")
-total = json.loads(corpus[0]["content"])["total"]
-if total != 31:
-    raise SystemExit(f"record-valid: total {total} != 31")
-stmt = spec = None
-for f in doc["files"]:
-    if f["path"].endswith("lean/record-valid/statements.lean"):
-        stmt = f["content"]
-    if f["path"].endswith("SPEC-record-valid.md"):
-        spec = f["content"]
-if stmt is None or "structure Row where" not in stmt or "  n : Nat" not in stmt:
-    raise SystemExit(f"missing Row structure in statements:\n{stmt!r}")
-if spec is None or "### Records" not in spec or "`Row` record: n: Nat" not in spec:
-    raise SystemExit(f"missing Records in SPEC:\n{spec!r}")
-PY
+# name | exact code | text that only the intended defect produces
+gp_negatives=0
+while IFS='|' read -r dir code detail; do
+  gp_lean_neg "$dir" "$gp_repo/negative/$dir/pack.ncl" "$code" "$detail"
+  gp_negatives=$((gp_negatives + 1))
+done <<'ROWS'
+law-unquantified|LAW_UNQUANTIFIED|laws B1 do not begin
+law-id-dup|LAW_ID_DUP|name B1
+type-unknown|TYPE_UNKNOWN|unknown type
+spec-float|SPEC_FLOAT|uses float
+domain-too-large|DOMAIN_TOO_LARGE|432 exceeds cap 1
+tie-missing|TIE_MISSING|ties is empty
+spec-unowned|SPEC_UNOWNED|conformance/no-owner.json
+payload-float-field|SPEC_FLOAT|uses float
+type-shape|TYPE_SHAPE|types.Span.Valid: expected record
+type-recursive|TYPE_RECURSIVE|type Span is
+list-cycle-self|TYPE_RECURSIVE|type Node is
+list-cycle-mutual|TYPE_RECURSIVE|type Left is
+field-number-payload|TYPE_SHAPE|types.Span.Valid.day: expected string
+field-number-record|TYPE_SHAPE|records.Row.n: expected string
+empty-enum|TYPE_SHAPE|types.Tag: enum must be
+empty-payload|TYPE_SHAPE|types.Span: payload type must be
+empty-record|TYPE_SHAPE|records.Row: must not be empty
+types-map-scalar|TYPE_SHAPE|lean_spec.types: expected record
+records-map-scalar|TYPE_SHAPE|lean_spec.records: expected record
+record-def-number|TYPE_SHAPE|records.Row: expected record
+record-def-bool|TYPE_SHAPE|records.Row: expected record
+record-def-array|TYPE_SHAPE|records.Row: expected record
+record-def-null|TYPE_SHAPE|records.Row: expected record
+record-def-string|TYPE_SHAPE|records.Row: expected record
+type-def-number|TYPE_SHAPE|types.Tag: type must be
+type-def-bool|TYPE_SHAPE|types.Tag: type must be
+type-def-null|TYPE_SHAPE|types.Tag: type must be
+type-def-string|TYPE_SHAPE|types.Tag: type must be
+helper-unfrozen|HELPER_UNFROZEN|law P4 uses 'rank'
+helper-no-lean|HELPER_UNFROZEN|helper 'all_ok' has no lean body
+helper-two-defs|HELPER_UNFROZEN|must be exactly one `def cat`
+claim-command|TYPE_SHAPE|must be one proposition, found 'def'
+claim-comment|TYPE_SHAPE|laws[0].lean: block comments
+removed-field|TYPE_SHAPE|laws[0].binders: removed field
+unknown-field|TYPE_SHAPE|unknown field prose_onl
+domains-removed|TYPE_SHAPE|corpus.domains: removed field
+nat-max-missing|TYPE_SHAPE|missing required field nat_max
+example-missing|EXAMPLE_MISSING|function 'active' appears in no example
+says-missing|SAYS_MISSING|P1 has no sentence
+expect-map-partial|EXPECT_MAP_PARTIAL|no entry for Fail
+expect-map-not-injective|EXPECT_MAP_NOT_INJECTIVE|maps to pass
+expect-map-unknown|EXPECT_MAP_UNKNOWN|Nope is not
+unreached-unknown|UNREACHED_UNKNOWN|cannot return 'Nope'
+name-collision|NAME_COLLISION|'score' is declared
+name-reserved|NAME_RESERVED|'Law_first'
+ROWS
+# a negative directory without a row would never run
+[[ "$gp_negatives" -eq "$(find "$gp_repo/negative" -mindepth 1 -maxdepth 1 -type d | wc -l)" ]] \
+  || fail "a lean negative has no row ($gp_negatives rows)"
 
 if ! "$nickel" export --format json "$gp_repo/positive/record-valid/pack.ncl" >"$work/record-nat.json" 2>"$work/out.err" \
   || ! "$nickel" export --format json "$gp_repo/positive/record-field-bool/pack.ncl" >"$work/record-bool.json" 2>"$work/out.err"
@@ -1812,23 +1814,29 @@ then
 fi
 python3 - "$work/record-nat.json" "$work/record-bool.json" <<'PY'
 import json, sys
-def row_line(doc):
-    for f in doc["files"]:
-        if f["path"].endswith("statements.lean"):
-            for line in f["content"].splitlines():
-                if line.strip().startswith("n :"):
-                    return line
-    raise SystemExit("no n field line")
-nat = row_line(json.load(open(sys.argv[1], encoding="utf-8")))
-bool_ = row_line(json.load(open(sys.argv[2], encoding="utf-8")))
-if nat == bool_ or "Nat" not in nat or "Bool" not in bool_:
-    raise SystemExit(f"record field types did not differ: {nat!r} vs {bool_!r}")
+def files(path):
+    return {f["path"]: f["content"] for f in json.load(open(path, encoding="utf-8"))["files"]}
+def named(doc, suffix):
+    return next(c for p, c in doc.items() if p.endswith(suffix))
+nat, bool_ = files(sys.argv[1]), files(sys.argv[2])
+spec = named(nat, "SPEC-record-valid.md")
+frozen = named(nat, "lean/record-valid/record_valid_frozen.lean")
+if "computed total: 31\n" not in spec:
+    raise SystemExit("record-valid: total is not 31")
+if "structure Row where\n  n : Nat\n" not in frozen:
+    raise SystemExit(f"missing Row structure in the frozen module:\n{frozen!r}")
+if "### Records" not in spec or "`Row` record: n: Nat" not in spec:
+    raise SystemExit(f"missing Records in SPEC:\n{spec!r}")
+if "structure Row where\n  n : Bool\n" not in named(bool_, "record_valid_frozen.lean"):
+    raise SystemExit("record field types did not differ")
 PY
 
 python3 "$gp_repo/mutate_lean_spec_shape.py" \
   || fail "lean_spec shape mutation test failed"
 
 # ---------- goal-pack G3: lean-sync and statements.lean ----------
+# The law no longer renders statements files. The committed ones remain the
+# inputs lean-sync checks, until the judge replaces lean-sync.
 run_lean_sync() {
   local out=$1
   local want=$2
@@ -1856,30 +1864,6 @@ payload_stmt="$gp_repo/payload/statements.lean"
 payload_spec="$bezel_root/tests/goal-pack/payload/demo_payload.lean"
 [[ -f "$bridle_stmt" ]] || fail "missing $bridle_stmt"
 [[ -f "$payload_stmt" && -f "$payload_spec" ]] || fail "missing payload statements or spec"
-
-nickel export "$gp_repo/bridle/pack.ncl" >"$work/bridle-export.json"
-python3 - "$work/bridle-export.json" "$bridle_stmt" <<'PY'
-import json, sys
-doc = json.load(open(sys.argv[1], encoding="utf-8"))
-for f in doc["files"]:
-    if f["path"].endswith("bridle/statements.lean"):
-        open(sys.argv[2], encoding="utf-8").read() == f["content"] or sys.exit(
-            "bridle_verdict.statements.lean drift from bridle fixture render")
-        sys.exit(0)
-raise SystemExit("bridle export missing statements.lean")
-PY
-
-nickel export "$gp_repo/payload/pack.ncl" >"$work/payload-export.json"
-python3 - "$work/payload-export.json" "$payload_stmt" <<'PY'
-import json, sys
-doc = json.load(open(sys.argv[1], encoding="utf-8"))
-for f in doc["files"]:
-    if f["path"].endswith("lean/payload/statements.lean"):
-        open(sys.argv[2], encoding="utf-8").read() == f["content"] or sys.exit(
-            "payload statements.lean drift from payload fixture render")
-        sys.exit(0)
-raise SystemExit("payload export missing statements.lean")
-PY
 
 run_lean_sync "$work/out" 0 "$bridle_stmt" "$bridle_spec"
 run_lean_sync "$work/out" 0 "$payload_stmt" "$payload_spec"

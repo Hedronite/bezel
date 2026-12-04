@@ -1,55 +1,70 @@
 #!/usr/bin/env python3
-"""Mutate every node of tests/goal-pack/payload/lean_spec.json and assert coded refusal."""
+"""Mutate every field of both lean_spec fixtures.
+
+Each node is dropped, given every other JSON type, emptied (strings, lists and
+records) and replaced by whitespace; numbers also get a fraction. A
+mutant must be refused with a named lean code, never NICKEL_ERROR, never a
+hang. A mutant may be accepted only if it matches one ACCEPTED row below, and
+then its render must change (or stay equal) exactly as the row says. A row that
+matches nothing fails the run.
+"""
 
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Iterator
 
-ALLOWED_CODES = frozenset(
-    {
-        "TYPE_SHAPE",
-        "TYPE_RECURSIVE",
-        "TYPE_UNKNOWN",
-        "SPEC_FLOAT",
-        "LAW_UNQUANTIFIED",
-        "LAW_ID_DUP",
-        "LAW_NAME_DUP",
-        "TIE_MISSING",
-        "SPEC_UNOWNED",
-        "DOMAIN_TOO_LARGE",
-        "PACK_INVALID",
-        "FENCE_OVER_CAP",
-        "FENCE_NON_ASCII",
-        "FENCE_FORBIDDEN",
-        "STEP_ID_DUP",
-        "STEP_ID_INVALID",
-        "OWNER_ROLE_UNDECLARED",
-        "OWNER_OVERLAP",
-        "G_OWNER_UNKNOWN",
-        "LAYER_WEAKENED",
-        "IDENT_INVALID",
-        "PATH_UNSAFE",
-        "STAGE_COLLISION",
-        "FACTS_INVALID",
-    }
+CODES = frozenset(
+    """TYPE_SHAPE TYPE_RECURSIVE TYPE_UNKNOWN SPEC_FLOAT LAW_UNQUANTIFIED LAW_ID_DUP
+    TIE_MISSING SPEC_UNOWNED DOMAIN_TOO_LARGE HELPER_UNFROZEN EXAMPLE_MISSING
+    SAYS_MISSING EXPECT_MAP_PARTIAL EXPECT_MAP_NOT_INJECTIVE EXPECT_MAP_UNKNOWN
+    UNREACHED_UNKNOWN NAME_COLLISION NAME_RESERVED""".split()
 )
 
-MUTANTS = (
+# (path regex, mutation kinds, render, why it is a legitimate record)
+SAME, DIFFERS = "same", "differs"
+ACCEPTED = [
+    (r"records", {"drop"}, SAME, "no records declared"),
+    (r"prose_only(\[\d+\])?", {"drop", "empty"}, DIFFERS, "optional list"),
+    (r"corpus\.expect_map", {"drop", "empty"}, DIFFERS, "no output mapping"),
+    (r"corpus\.unreached(\.\w+(\.\w+)?)?", {"drop", "empty"}, DIFFERS,
+     "the judge refuses an output that then never appears"),
+    (r"corpus\.sha256", {"drop"}, DIFFERS, "optional pin; the judge refuses without one"),
+    (r"laws\[\d+\]", {"drop"}, DIFFERS, "one law fewer"),
+    (r"examples\[\d+\]", {"drop"}, DIFFERS, "the function keeps another example"),
+    (r"ties\[\d+\]", {"drop"}, DIFFERS, "another tie remains"),
+    (r"ties\[\d+\]\.fns\[\d+\]", {"drop"}, SAME, "a tie's function list is not rendered"),
+    (r"helpers\[\d+\]\.args\[\d+\]", {"drop"}, SAME,
+     "helper signatures are not rendered; the lean text is"),
+    (r"types\.\w+\[\d+\]", {"drop"}, DIFFERS, "a constructor no claim names"),
+    (r"types\.Span\.Invalid", {"drop"}, DIFFERS, "a constructor no claim names"),
+    (r"types\.Span\.Valid(\.day)?", {"drop", "empty"}, DIFFERS,
+     "consistent as a record; only Lean sees the claim no longer type-checks"),
+    (r"fns\[\d+\]\.args\[\d+\]", {"drop"}, DIFFERS,
+     "consistent as a record; only Lean sees the claim no longer type-checks"),
+]
+
+OTHER_TYPES = [
     ("number", 42),
-    ("frac", 3.14),
+    ("frac", 3.5),
     ("bool", True),
     ("null", None),
     ("string", "mut"),
     ("array", []),
     ("record", {}),
-)
+]
+BLANK = "  \t "
 
 
 def path_str(parts: list[Any]) -> str:
@@ -63,7 +78,8 @@ def path_str(parts: list[Any]) -> str:
 
 
 def iter_nodes(parts: list[Any], obj: Any) -> Iterator[tuple[list[Any], Any]]:
-    yield parts, obj
+    if parts:
+        yield parts, obj
     if isinstance(obj, dict):
         for key, val in obj.items():
             yield from iter_nodes(parts + [key], val)
@@ -72,211 +88,150 @@ def iter_nodes(parts: list[Any], obj: Any) -> Iterator[tuple[list[Any], Any]]:
             yield from iter_nodes(parts + [i], val)
 
 
-def set_at(root: Any, parts: list[Any], value: Any) -> Any:
-    if not parts:
-        return copy.deepcopy(value)
+def mutated(root: Any, parts: list[Any], value: Any, drop: bool = False) -> Any:
     doc = copy.deepcopy(root)
     cur = doc
     for p in parts[:-1]:
         cur = cur[p]
-    cur[parts[-1]] = value
+    if drop:
+        del cur[parts[-1]]
+    else:
+        cur[parts[-1]] = value
     return doc
 
 
-def delete_at(root: Any, parts: list[Any]) -> Any | None:
-    if not parts or not isinstance(parts[-1], str):
-        return None
-    doc = copy.deepcopy(root)
-    parent = doc
-    for p in parts[:-1]:
-        parent = parent[p]
-    if parts[-1] not in parent:
-        return None
-    del parent[parts[-1]]
-    return doc
+def type_of(value: Any) -> str:
+    if isinstance(value, bool):
+        return "bool"
+    if value is None:
+        return "null"
+    return {int: "number", float: "number", str: "string", list: "array", dict: "record"}[type(value)]
 
 
-def write_mutation_pack(repo: Path, mutant_path: Path) -> Path:
-    law = (repo / ".agents/skills/goal-pack/law.ncl").resolve()
-    intent = (repo / "tests/goal-pack/payload/intent.ncl").resolve()
-    mutant = mutant_path.resolve()
-    body = f"""let law = import {json.dumps(str(law))} in
-let payload = import {json.dumps(str(intent))} in
-let base =
-  std.record.from_array
-    (std.array.filter (fun e => e.field != "lean_spec") (std.record.to_array payload)) in
-((law & base) & {{ lean_spec = import {json.dumps(str(mutant))} }}).out
-"""
-    pack_path = mutant_path.parent / "pack.ncl"
-    pack_path.write_text(body, encoding="utf-8")
-    return pack_path
+def mutants(spec: Any) -> Iterator[tuple[str, str, Any]]:
+    for parts, node in iter_nodes([], spec):
+        where = path_str(parts)
+        yield where, "drop", mutated(spec, parts, None, drop=True)
+        own = type_of(node)
+        for tag, value in OTHER_TYPES:
+            if tag == own or (tag == "frac" and own != "number"):
+                continue
+            yield where, "type:" + tag, mutated(spec, parts, value)
+        if own in ("string", "array", "record"):
+            empty = {"string": "", "array": [], "record": {}}[own]
+            if node != empty:
+                yield where, "empty", mutated(spec, parts, empty)
+        yield where, "blank", mutated(spec, parts, BLANK)
+        if own == "number":
+            yield where, "frac", mutated(spec, parts, node + 0.5)
 
 
-def run_materialize(
-    *,
-    nu: str,
-    materialize: Path,
-    pack: Path,
-    mutant: Path,
-    timeout_s: float,
-    repo: Path,
-) -> tuple[int, dict | None, str]:
-    vault = tempfile.mkdtemp(prefix="gp-mut-")
-    env = os.environ.copy()
-    env["NICKEL_BIN"] = os.environ.get("NICKEL_BIN", "nickel")
-    cmd = [
-        nu,
-        "--no-config-file",
-        str(materialize),
-        str(pack),
-        "--vault",
-        vault,
-    ]
+def pack_text(repo: Path, intent: Path, mutant: Path) -> str:
+    law = repo / ".agents/skills/goal-pack/law.ncl"
+    return (
+        f"let law = import {json.dumps(str(law))} in\n"
+        f"let intent = import {json.dumps(str(intent))} in\n"
+        'let base = std.record.remove "lean_spec" intent in\n'
+        f"((law & base) & {{ lean_spec = import {json.dumps(str(mutant))} }}).out\n"
+    )
+
+
+def export(nickel: str, work: Path, repo: Path, intent: Path, index: int, spec: Any,
+           timeout: float) -> tuple[bool, str]:
+    """(accepted, render digest) or (False, space-separated codes)."""
+    d = work / str(index)
+    d.mkdir()
+    (d / "mutant.json").write_text(json.dumps(spec), encoding="utf-8")
+    (d / "pack.ncl").write_text(pack_text(repo, intent, d / "mutant.json"), encoding="utf-8")
     try:
         proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=timeout_s,
-            env=env,
-            cwd=str(repo),
+            [nickel, "export", "--format", "json", "--error-format", "json", str(d / "pack.ncl")],
+            capture_output=True, text=True, timeout=timeout,
         )
     except subprocess.TimeoutExpired:
-        return 124, None, "timeout"
-    finally:
-        import shutil
-
-        shutil.rmtree(vault, ignore_errors=True)
-
-    raw = proc.stdout.strip()
-    if not raw:
-        return proc.returncode, None, proc.stderr.strip() or "empty stdout"
+        return False, "HANG"
+    shutil.rmtree(d)
+    if proc.returncode == 0:
+        doc = json.loads(proc.stdout)
+        blob = json.dumps(doc["files"], sort_keys=True) + doc["fence"].__repr__()
+        return True, hashlib.sha256(blob.encode()).hexdigest()
+    codes: set[str] = set()
     try:
-        doc = json.loads(raw)
-    except json.JSONDecodeError as exc:
-        return proc.returncode, None, f"bad envelope json: {exc}\n{raw[:500]}"
-    return proc.returncode, doc, proc.stderr.strip()
-
-
-def check_case(
-    label: str,
-    doc: dict,
-    expect_shape_only: bool,
-) -> None:
-    if doc.get("exit") == 0 and (doc.get("data") or {}).get("passed") is True:
-        return
-    data = doc.get("data") or {}
-    if data.get("passed") is not False:
-        raise AssertionError(f"{label}: expected passed=false: {doc}")
-    if data.get("files_written"):
-        raise AssertionError(f"{label}: wrote files: {data['files_written']}")
-    violations = data.get("violations") or []
-    if not violations:
-        raise AssertionError(f"{label}: no violations on refusal: {doc}")
-    codes = {v["code"] for v in violations}
-    unknown = codes - ALLOWED_CODES
-    if "NICKEL_ERROR" in codes:
-        raise AssertionError(f"{label}: NICKEL_ERROR: {violations}")
-    if unknown:
-        raise AssertionError(f"{label}: uncoded {unknown}: {violations}")
-    if expect_shape_only and codes - {"TYPE_SHAPE"}:
-        raise AssertionError(
-            f"{label}: expected only TYPE_SHAPE, got {sorted(codes)}: {violations}"
-        )
-    if "TYPE_SHAPE" in codes and codes != {"TYPE_SHAPE"}:
-        raise AssertionError(
-            f"{label}: TYPE_SHAPE must be exclusive when shape fails: {violations}"
-        )
+        diagnostics = json.loads(proc.stderr)["diagnostics"]
+    except (json.JSONDecodeError, KeyError):
+        return False, "UNPARSED:" + proc.stderr[:200].replace(" ", "_")
+    for diag in diagnostics:
+        for line in [diag.get("message", "")] + list(diag.get("notes", [])):
+            for text in str(line).splitlines():
+                if m := re.match(r"\s*([A-Z][A-Z0-9_]+):", text):
+                    codes.add(m.group(1))
+    codes.discard("PACK_INVALID")
+    return False, " ".join(sorted(codes)) or "NICKEL_ERROR"
 
 
 def main() -> int:
-    repo = Path(os.environ.get("BEZEL_ROOT", Path(__file__).resolve().parents[2]))
-    fixture = repo / "tests/goal-pack/payload/lean_spec.json"
-    materialize = repo / ".agents/skills/goal-pack/materialize.nu"
-    nu = os.environ.get("NU", "nu")
-    timeout_s = float(os.environ.get("GP_LEAN_MUT_TIMEOUT", "15"))
-    work_dir = Path(
-        os.environ.get(
-            "GP_LEAN_MUT_WORK",
-            tempfile.mkdtemp(prefix="gp-lean-mut-"),
-        )
-    )
-    work_dir.mkdir(parents=True, exist_ok=True)
-    mutant_path = work_dir / "lean_spec_mutant.json"
-    pack = write_mutation_pack(repo, mutant_path)
-
-    lean = json.loads(fixture.read_text(encoding="utf-8"))
-    nodes = list(iter_nodes([], lean))
-
-    # Huge list_max must TYPE_SHAPE immediately, not hang or DOMAIN_TOO_LARGE.
-    huge = copy.deepcopy(lean)
-    huge["corpus"]["list_max"] = 10_000_000
-    mutant_path.write_text(json.dumps(huge, indent=2) + "\n", encoding="utf-8")
-    rc, doc, err = run_materialize(
-        nu=nu,
-        materialize=materialize,
-        pack=pack,
-        mutant=mutant_path,
-        timeout_s=timeout_s,
-        repo=repo,
-    )
-    if rc == 124:
-        raise SystemExit("huge list_max: timed out (hang)")
-    if doc is None:
-        raise SystemExit(f"huge list_max: {err}")
-    check_case("huge-list_max", doc, expect_shape_only=True)
-    vs = doc["data"].get("violations") or []
-    if not any(v.get("code") == "TYPE_SHAPE" for v in vs):
-        raise SystemExit(f"huge list_max: expected TYPE_SHAPE: {doc}")
-    detail_blob = " ".join(v.get("detail", "") for v in vs)
-    if "list_max" not in detail_blob:
-        raise SystemExit(f"huge list_max: missing path in detail: {doc}")
-    if any(v.get("code") == "DOMAIN_TOO_LARGE" for v in vs):
-        raise SystemExit("huge list_max: reached DOMAIN_TOO_LARGE (shape gate failed)")
-
-    cases = 0
-    for parts, _ in nodes:
-        if not parts:
-            continue
-        for tag, value in MUTANTS:
-            mutant = set_at(lean, parts, value)
-            mutant_path.write_text(json.dumps(mutant, indent=2) + "\n", encoding="utf-8")
-            label = f"{path_str(parts)}={tag}"
-            rc, doc, err = run_materialize(
-                nu=nu,
-                materialize=materialize,
-                pack=pack,
-                mutant=mutant_path,
-                timeout_s=timeout_s,
-                repo=repo,
-            )
-            cases += 1
-            if rc == 124:
-                raise SystemExit(f"{label}: timed out after {timeout_s}s")
-            if doc is None:
-                raise SystemExit(f"{label}: {err}")
-            check_case(label, doc, expect_shape_only=False)
-
-        deleted = delete_at(lean, parts)
-        if deleted is not None:
-            mutant_path.write_text(json.dumps(deleted, indent=2) + "\n", encoding="utf-8")
-            label = f"{path_str(parts)}=delete"
-            rc, doc, err = run_materialize(
-                nu=nu,
-                materialize=materialize,
-                pack=pack,
-                mutant=mutant_path,
-                timeout_s=timeout_s,
-                repo=repo,
-            )
-            cases += 1
-            if rc == 124:
-                raise SystemExit(f"{label}: timed out after {timeout_s}s")
-            if doc is None:
-                raise SystemExit(f"{label}: {err}")
-            check_case(label, doc, expect_shape_only=False)
-
-    print(f"mutate_lean_spec_shape: ok ({cases + 1} cases)")
+    repo = Path(os.environ.get("BEZEL_ROOT", Path(__file__).resolve().parents[2])).resolve()
+    nickel = os.environ.get("NICKEL_BIN") or os.environ.get("NICKEL") or "nickel"
+    timeout = float(os.environ.get("GP_LEAN_MUT_TIMEOUT", "60"))
+    work = Path(tempfile.mkdtemp(prefix="gp-lean-mut-"))
+    failures: list[str] = []
+    used = [0] * len(ACCEPTED)
+    seen: Counter = Counter()
+    total = 0
+    try:
+        for fixture in ("bridle", "payload"):
+            intent = repo / f"tests/goal-pack/{fixture}/intent.ncl"
+            export_ncl = work / f"{fixture}-spec.ncl"
+            export_ncl.write_text(f"(import {json.dumps(str(intent))}).lean_spec\n", encoding="utf-8")
+            spec = json.loads(subprocess.run(
+                [nickel, "export", "--format", "json", str(export_ncl)],
+                capture_output=True, text=True, check=True).stdout)
+            sub = work / fixture
+            sub.mkdir()
+            ok, base = export(nickel, sub, repo, intent, 0, spec, timeout)
+            if not ok:
+                raise SystemExit(f"{fixture}: the unmutated fixture is refused: {base}")
+            cases = list(mutants(spec))
+            # a huge bound must be refused by shape, immediately
+            huge = copy.deepcopy(spec)
+            huge["corpus"]["list_max"] = 10_000_000
+            cases.append(("corpus.list_max", "huge", huge))
+            with ThreadPoolExecutor(max_workers=os.cpu_count() or 2) as pool:
+                results = list(pool.map(
+                    lambda c: export(nickel, sub, repo, intent, c[0] + 1, c[1][2], timeout),
+                    enumerate(cases)))
+            for (where, kind, _), (accepted, detail) in zip(cases, results):
+                total += 1
+                label = f"{fixture}: {where} {kind}"
+                if not accepted:
+                    codes = set(detail.split())
+                    if not codes <= CODES:
+                        failures.append(f"{label}: refused without a named code: {detail}")
+                    elif kind == "huge" and codes != {"TYPE_SHAPE"}:
+                        failures.append(f"{label}: expected TYPE_SHAPE, got {detail}")
+                    seen.update(codes)
+                    continue
+                seen["accepted"] += 1
+                rows = [i for i, (rx, kinds, _, _) in enumerate(ACCEPTED)
+                        if re.fullmatch(rx, where) and kind in kinds]
+                if not rows:
+                    failures.append(f"{label}: accepted, and no ACCEPTED row allows it")
+                    continue
+                used[rows[0]] += 1
+                render = SAME if detail == base else DIFFERS
+                if render != ACCEPTED[rows[0]][2]:
+                    failures.append(f"{label}: render {render}, row says {ACCEPTED[rows[0]][2]}")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    for i, count in enumerate(used):
+        if not count:
+            failures.append(f"ACCEPTED row matched nothing: {ACCEPTED[i][0]} {sorted(ACCEPTED[i][1])}")
+    summary = ", ".join(f"{k}={v}" for k, v in sorted(seen.items()))
+    if failures:
+        print("\n".join(failures[:80]), file=sys.stderr)
+        print(f"mutate_lean_spec_shape: {len(failures)} failures over {total} cases ({summary})", file=sys.stderr)
+        return 1
+    print(f"mutate_lean_spec_shape: ok ({total} cases; {summary})")
     return 0
 
 

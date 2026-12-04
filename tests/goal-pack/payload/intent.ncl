@@ -1,4 +1,5 @@
-# Neutral lean_spec shape (G4 section 5 translation); domains 781 + 1562 + 992.
+# Neutral lean_spec shape: payload type, helpers, examples, Nat and list
+# domains. Domains 781 + 1562 + 992.
 {
   product = "fixture",
   slug = "payload",
@@ -33,50 +34,84 @@ def any_fail (xs : List Tag) : Bool :=
   | [] => false
   | t :: rest => (t == Tag.D) || any_fail rest
 "% },
-      { name = "all_ok", args = [{ name = "xs", type = "List(Tag)" }], returns = "Bool" },
+      { name = "all_ok", args = [{ name = "xs", type = "List(Tag)" }], returns = "Bool",
+        lean = m%"
+def all_ok (xs : List Tag) : Bool :=
+  xs.all fun t => decide (t == Tag.A)
+"% },
+      { name = "rank", args = [{ name = "r", type = "Row" }], returns = "Nat",
+        lean = m%"
+def rank : Row → Nat
+  | .Pass => 0
+  | .Unset => 1
+  | .Idle => 2
+  | .Skip => 3
+  | .Gap => 4
+  | .Fail => 5
+"% },
+      { name = "cat", args = [{ name = "a", type = "List(Tag)" }, { name = "b", type = "List(Tag)" }], returns = "List(Tag)",
+        lean = m%"
+def cat (a b : List Tag) : List Tag := a ++ b
+"% },
     ],
     laws = [
       { id = "P1", name = "fail_dominates",
-        binders = [{ name = "xs", type = "List(Tag)" }],
-        given = ["any_fail(xs) == True"],
-        says = "If any tag is D, score(xs) is Fail.",
+        says = "If any tag in xs is D, the score of xs is Fail.",
         lean = m%"
-theorem fail_dominates (xs : List Tag) (h : any_fail xs = true) :
-    score xs = Row.Fail
+∀ (xs : List Tag), any_fail xs = true → score xs = Row.Fail
 "% },
       { id = "P2", name = "pass_needs_all",
-        binders = [{ name = "xs", type = "List(Tag)" }, { name = "missed", type = "Bool" }],
-        given = ["combine xs missed = Row.Pass"],
-        says = "Pass implies nonempty xs, all A, and not missed.",
+        says = "If combine returns Pass, then xs is nonempty, every tag in it is A, and missed is false.",
         lean = m%"
-theorem pass_needs_all (xs : List Tag) (missed : Bool)
-    (h : combine xs missed = Row.Pass) :
-    all_ok xs = true ∧ missed = false
+∀ (xs : List Tag) (missed : Bool),
+  combine xs missed = Row.Pass →
+    xs ≠ [] ∧ all_ok xs = true ∧ missed = false
 "% },
       { id = "P3", name = "order_irrelevant",
-        binders = [{ name = "a", type = "List(Tag)" }, { name = "b", type = "List(Tag)" }],
-        says = "combine is commutative on cat(a,b) and cat(b,a).",
+        says = "With nothing missed, combine gives the same result for a followed by b as for b followed by a.",
         lean = m%"
-theorem order_irrelevant (a b : List Tag) :
-    combine (cat a b) false = combine (cat b a) false
+∀ (a b : List Tag),
+  combine (cat a b) false = combine (cat b a) false
 "% },
       { id = "P4", name = "more_tags_never_better",
-        binders = [{ name = "t", type = "Tag" }, { name = "xs", type = "List(Tag)" }],
-        says = "Adding a tag does not improve score rank.",
+        says = "Putting one more tag in front never lowers the rank of the score, where Pass has rank 0 and Fail rank 5.",
         lean = m%"
-theorem more_tags_never_better (t : Tag) (xs : List Tag) :
-    rank (score xs) ≤ rank (score (t :: xs))
+∀ (t : Tag) (xs : List Tag),
+  rank (score xs) ≤ rank (score (t :: xs))
 "% },
       { id = "P5", name = "invalid_span_covers_nothing",
-        binders = [{ name = "e", type = "Span" }, { name = "today", type = "Nat" }],
-        given = ["active e today = true"],
-        exists = [{ name = "d", type = "Nat" }],
-        says = "active implies Valid(d) with d > today.",
+        says = "If a span is active today, it is Valid for some day later than today.",
         lean = m%"
-theorem invalid_span_covers_nothing (e : Span) (today : Nat)
-    (h : active e today = true) :
-    ∃ d, e = Span.Valid d ∧ today < d
+∀ (e : Span) (today : Nat),
+  active e today = true → ∃ d, e = Span.Valid d ∧ today < d
 "% },
+    ],
+    examples = [
+      { id = "X1", name = "two_a_tags_pass",
+        says = "Two A tags score Pass.",
+        lean = m%"
+score [Tag.A, Tag.A] = Row.Pass
+"% },
+      { id = "X2", name = "empty_scores_pass",
+        says = "An empty tag list scores Pass.",
+        lean = m%"
+score [] = Row.Pass
+"% },
+      { id = "X3", name = "empty_combine_unset",
+        says = "Combining an empty tag list with nothing missed gives Unset.",
+        lean = m%"
+combine [] false = Row.Unset
+"% },
+      { id = "X4", name = "later_day_is_active",
+        says = "A span valid until day 5 is active on day 3.",
+        lean = m%"
+active (Span.Valid 5) 3 = true
+"% },
+    ],
+    prose_only = [
+      { id = "N1",
+        says = "A Gap result should be looked at by a person.",
+        why = "It is about the reader of the result, not about any function here." },
     ],
     corpus = {
       list_max = 4,
@@ -84,6 +119,17 @@ theorem invalid_span_covers_nothing (e : Span) (today : Nat)
       cap = 100000,
       out = "conformance/demo_payload.json",
       expect_map = { Pass = "pass", Fail = "fail", Gap = "gap", Skip = "skip", Idle = "idle", Unset = "unset" },
+      unreached = {
+        score = {
+          Unset = "An empty list scores Pass, because every tag of an empty list is A; law P4 depends on it.",
+          Skip = "No score path produces Skip.",
+          Idle = "No score path produces Idle.",
+        },
+        combine = {
+          Skip = "No combine path produces Skip.",
+          Idle = "No combine path produces Idle.",
+        },
+      },
     },
     ties = [
       { impl = "demo-kit", repo = "Hedronite/demo-kit", fns = ["score", "combine"],

@@ -214,7 +214,9 @@ including well-founded recursion. In the writer's module:
 
 No writer module may declare a name with a part that starts with a reserved
 prefix, import anything but the frozen module (and the implicit `Init`), or use
-`implemented_by`, `extern`, `csimp`, `export` or `initialize`.
+`implemented_by`, `extern`, `csimp`, `export` or `initialize`. The equation
+lemmas and splitters Lean reserves for a frozen definition, and writes into the
+writer module when a proof unfolds or splits it, are allowed.
 
 ## The judge
 
@@ -272,6 +274,10 @@ A first-corpus review states how many cases the sentences, laws and examples lea
 Limits, accepted by design:
 
 - The frozen module is trusted as rendered; compare it with the pack render.
+- The checks on the compiled frozen module cannot see what leaves no trace in
+  it: a `@[local instance]` on a named helper, or `open ... in` inside a claim,
+  can change what later text means. The law refuses both, so neither comes from
+  a pack.
 - Writer code runs while its module is compiled, with no sandbox. Read a writer
   spec for elaboration-time commands before building it on a host that matters.
 - On a new spec, a function that matches only the example inputs can pass; the

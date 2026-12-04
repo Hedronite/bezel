@@ -1915,6 +1915,8 @@ why-next-line|TYPE_SHAPE|prose_only[0].why: must be one line
 law-greek-letter|TYPE_SHAPE|laws[0].lean: only printable ASCII without the double quote
 law-cyrillic-letter|TYPE_SHAPE|laws[0].lean: only printable ASCII without the double quote
 helper-glued-lambda|HELPER_UNFROZEN|must be exactly one `def cat`
+helper-local-instance|HELPER_UNFROZEN|must be exactly one `def cat`
+example-open-in|TYPE_SHAPE|must be one proposition, found 'open'
 ROWS
 # a negative directory without a row would never run
 [[ "$gp_negatives" -eq "$(find "$gp_repo/negative" -mindepth 1 -maxdepth 1 -type d | wc -l)" ]] \

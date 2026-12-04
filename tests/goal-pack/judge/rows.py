@@ -773,9 +773,36 @@ add("reserved-shadow-claim", "tiny", ["RESERVED_NAME"],
 add("reserved-macro-scoped", "tiny", ["RESERVED_NAME"],
     lambda c: in_writer(c, 'macro "mk_law" : command => `(def Law_changes (_ : Sig_next) : Prop := True)\nmk_law'))
 add("reserved-private", "tiny", ["RESERVED_NAME"], lambda c: in_writer(c, "private def Sig_zz : Nat := 0"))
-# Lean itself reserves the equation names the judge exempts
+# Lean refuses to elaborate a name it reserves, and the judge exempts just those
 add("reserved-fake-equation-lemma", "tiny", ["WRITER_COMPILE_FAILED"],
     lambda c: in_writer(c, "def Law_changes.eq_9 : Nat := 0"), log="reserved name")
+
+# near misses of an equation name, which Lean does not reserve
+add("writer-eq-1-underscore", "tiny", ["RESERVED_NAME"],
+    lambda c: in_writer(c, "theorem Law_changes.eq_1_ : True := trivial"))
+add("writer-eq-double-underscore", "tiny", ["RESERVED_NAME"],
+    lambda c: in_writer(c, "theorem Law_changes.eq__ : True := trivial"))
+add("writer-eq-def-form-on-sig", "tiny", ["RESERVED_NAME"],
+    lambda c: in_writer(c, "def Sig_next.eq_3_ : Nat := 0"))
+
+
+def split_claim(c):
+    """`split` on a claim's `match` makes Lean write that matcher's equations and
+    splitter, with the splitter's own helpers, into the writer module."""
+    frozen_sub(c, "    | .C => True\n", "    | _ => True\n")
+    writer_sub(c, """theorem matched : Law_matched size := by
+  intro k
+  cases k <;> simp [size, positive]
+""", """theorem matched : Law_matched size := by
+  unfold Law_matched
+  intro k
+  split <;> simp [size, positive]
+""")
+
+
+add("control-writer-splits-claim-match", "broad", build=split_claim)
+add("reserved-under-splitter", "broad", ["RESERVED_NAME"],
+    lambda c: (split_claim(c), in_writer(c, "private def Law_matched.match_1.splitter.extra : Nat := 0")))
 
 # ---- code that would run, or leave files, during the build
 
@@ -1354,6 +1381,10 @@ SWEEP = [
     off("reserved Unreached_", J, ', "Unreached_"]', "]", "reserved-unreached"),
     off("reserved in every part", J, "(userName n).components.any fun", "[(userName n).components.getLast!].any fun",
         "reserved-middle-part"),
+    off("equation names: only what Lean reserves", J, "isReservedName named n || under n.getPrefix",
+        'isReservedName named n || (lastStr n).startsWith "eq_" || under n.getPrefix', "writer-eq-1-underscore"),
+    off("a splitter's helpers are the ones it uses", J, "&& reaches writer.get? writer.contains p n", "",
+        "reserved-under-splitter"),
     off("kernel replay", J, "base.toKernelEnv.replay new",
         "pure (new.fold (init := base.toKernelEnv) fun e _ ci => match ci with "
         "| .thmInfo v => (e.addDeclWithoutChecking (.thmDecl v)).toOption.getD e "

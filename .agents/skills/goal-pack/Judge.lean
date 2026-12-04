@@ -179,7 +179,7 @@ def numbered (pre s : String) : Bool :=
     (s.drop pre.length).all fun c => c.isDigit || c == '_'
 
 def isEquationName (s : String) : Bool :=
-  s == "eq_def" || s == "eq_unfold" || numbered "eq_" s
+  s == "eq_def" || s == "eq_unfold" || Meta.isEqnReservedNameSuffix s
 
 /-- Lemmas Lean proves on demand, for instance when `decreasing_by` unfolds a
 definition. They are kernel-checked theorems (or a matcher splitter) and change
@@ -203,8 +203,8 @@ def members (env : Environment) (type : Name) : List String × List String :=
     (ctors, fields)
   | _ => ([], [])
 
-/-- Names reachable from `root` through constants of the frozen module. -/
-partial def reaches (env : Environment) (inModule : Name → Bool) (root target : Name) : Bool :=
+/-- Names reachable from `root` through constants of one module. -/
+partial def reaches (find : Name → Option ConstantInfo) (inModule : Name → Bool) (root target : Name) : Bool :=
   go [root] {}
 where
   go (todo : List Name) (seen : NameSet) : Bool :=
@@ -214,7 +214,7 @@ where
       if n == target then true
       else if seen.contains n then go rest seen
       else
-        let next := ((env.find? n).map fun ci => (used ci).toList.filter inModule).getD []
+        let next := ((find n).map fun ci => (used ci).toList.filter inModule).getD []
         go (next ++ rest) (seen.insert n)
 
 def components (pre n : Name) : Option (List String) :=
@@ -245,9 +245,9 @@ def isExplained (env : Environment) (inModule : Name → Bool) (d : Declared) (n
     -- a derived instance, helper or claim may have auxiliary definitions of its
     -- own (`let rec`, matchers, proofs), but only ones it actually uses
     || (d.derived ++ d.helpers ++ d.claims).any (fun p => from' p fun _ =>
-          reaches env inModule p n
+          reaches env.find? inModule p n
           || (uncalledSuffixes.contains (lastStr n)
-              && (n.getPrefix == p || reaches env inModule p n.getPrefix)))
+              && (n.getPrefix == p || reaches env.find? inModule p n.getPrefix)))
 
 /-- Extensions an honest frozen module writes. Anything else is refused. -/
 def frozenExtensions : List String := [
@@ -355,7 +355,7 @@ def frozenIndex (env : Environment) (idx : ModuleIdx) (d : Declared) (ilean : St
       -- a `let rec` of a helper or claim is written too, and it uses it
       let n := w.toName
       unless d.all.contains n || (d.helpers ++ d.claims).any (fun p =>
-          p.isPrefixOf n && reaches env own.contains p n) do
+          p.isPrefixOf n && reaches env.find? own.contains p n) do
         refuse "FROZEN_EXTRA_DECL" s!"{w} is written in the frozen module but not named"
     for n in names do refuse "FROZEN_TOPLEVEL_REF" s!"{n} is used outside a declaration"
 
@@ -469,15 +469,26 @@ def hasReservedPart (n : Name) : Bool :=
     | .str _ s => reservedPrefixes.any fun p => s.startsWith p
     | _ => false
 
-/-- Lean makes equation lemmas for a frozen definition in whichever module
-unfolds it first. -/
-def isFrozenEquation (base : Environment) (n : Name) : Bool :=
-  match userName n with
-  | .str p s => base.contains p && isEquationName s
-  | _ => false
+/-- The base environment, told which frozen constants are matchers: Lean's
+reserved-name test asks, and the import loaded no extension state. -/
+def withMatchers (base : Environment) (idx : ModuleIdx) : Environment :=
+  (Meta.Match.Extension.extension.getModuleEntries base idx).foldl (init := base) fun env e =>
+    Meta.Match.Extension.addMatcherInfo env e.name e.info
+
+/-- Lean proves equation lemmas and splitters for a frozen definition in
+whichever module first needs them, and reserves those names. A splitter's own
+private helpers sit under it and are used by it. -/
+def isLeanMade (named : Environment) (writer : Std.HashMap Name ConstantInfo) (n : Name) : Bool :=
+  isReservedName named n || under n.getPrefix
+where
+  under : Name → Bool
+    | .anonymous => false
+    | p@(.str q _) | p@(.num q _) =>
+      (writer.contains p && isReservedName named p
+        && reaches writer.get? writer.contains p n) || under q
 
 /-- Read and check the writer module; returns its constants, or none. -/
-def readWriter (base : Environment) (path : System.FilePath) (frozen : Name) :
+def readWriter (base : Environment) (idx : ModuleIdx) (path : System.FilePath) (frozen : Name) :
     J (Option (Std.HashMap Name ConstantInfo)) := do
   let (mod, _) ← readModuleData path
   if mod.isModule then refuse "WRITER_MODULE_SYSTEM" "writer uses the module system"; return none
@@ -501,9 +512,11 @@ def readWriter (base : Environment) (path : System.FilePath) (frozen : Name) :
     -- replay refuses this too; the check names the cause
     if base.find? n |>.isSome then
       refuse "DUPLICATE_DECL" s!"{n} already exists in frozen or Init"; duplicate := true
-    if hasReservedPart n && !(isFrozenEquation base n) then
-      refuse "RESERVED_NAME" s!"{n}"
     new := new.insert n ci
+  let named := withMatchers base idx
+  for ci in mod.constants do
+    if hasReservedPart ci.name && !(isLeanMade named new ci.name) then
+      refuse "RESERVED_NAME" s!"{ci.name}"
   if duplicate then return none
   return some new
 
@@ -771,7 +784,7 @@ unsafe def judge (frozenDir writerOlean : System.FilePath) (frozen : Name)
   if (← get).any (·.startsWith "REFUSE FROZEN_") then return false
   claimShapes base data
   if (← get).any (·.startsWith "REFUSE FROZEN_") then return false
-  let some new ← readWriter base writerOlean frozen | return false
+  let some new ← readWriter base idx writerOlean frozen | return false
   let kenv ← try base.toKernelEnv.replay new
     catch e => refuse "KERNEL_REPLAY" ((toString e).take 300).toString; return false
   -- everything below reads only what the kernel accepted

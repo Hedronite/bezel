@@ -1,0 +1,20 @@
+# Frozen helper body changed (helper_pair fixture)
+cat >"$work/statements.lean" <<'EOF'
+def always_false : Bool :=
+  false
+
+theorem uses_helper : always_false = false :=
+EOF
+cat >"$work/spec.lean" <<'EOF'
+import Lean
+
+namespace HelperPlant
+
+def always_false : Bool :=
+  true
+
+theorem uses_helper : always_false = false :=
+  rfl
+
+end HelperPlant
+EOF

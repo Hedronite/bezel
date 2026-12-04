@@ -1,0 +1,16 @@
+# Extra constructor on Mode
+python3 - "$work/spec.lean" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+lines = p.read_text().splitlines(keepends=True)
+out = []
+hit = False
+for line in lines:
+    out.append(line)
+    if line.rstrip() == "inductive Mode" and not hit:
+        out.append("  | ExtraPlant\n")
+        hit = True
+if not hit:
+    raise SystemExit("plant f: inductive Mode not found")
+p.write_text("".join(out))
+PY

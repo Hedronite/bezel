@@ -7,11 +7,11 @@
   spec_body = "## Fixture\n\nList-cycle self negative.",
   steps = [
     { id = "G0", title = "owns lean paths", role = "qa",
-      paths = ["spec/demo_payload.lean", "conformance/demo_payload.json", "tests/demo_payload_conformance.rs"],
+      paths = ["tests/goal-pack/payload/demo_payload.lean", "conformance/demo_payload.json", "tests/demo_payload_conformance.rs"],
       pass = "render ok", fail = "refused" },
   ],
   lean_spec = {
-    repo_path = "spec/demo_payload.lean",
+    repo_path = "tests/goal-pack/payload/demo_payload.lean",
     namespace = "DemoCycle",
     types = {
       Tag = ["A"],

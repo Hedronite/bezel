@@ -1,0 +1,2 @@
+# Banned variable line
+printf '\nvariable x : Nat\n' >>"$work/spec.lean"

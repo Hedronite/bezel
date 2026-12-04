@@ -8,11 +8,11 @@
   spec_body = "## Fixture\n\nNeutral payload-sum lean_spec.",
   steps = [
     { id = "G0", title = "owns lean paths", role = "qa",
-      paths = ["spec/demo_payload.lean", "conformance/demo_payload.json", "tests/demo_payload_conformance.rs", "tests/demo_payload_span.rs"],
+      paths = ["tests/goal-pack/payload/demo_payload.lean", "conformance/demo_payload.json", "tests/demo_payload_conformance.rs", "tests/demo_payload_span.rs"],
       pass = "render ok", fail = "refused" },
   ],
   lean_spec = {
-    repo_path = "spec/demo_payload.lean",
+    repo_path = "tests/goal-pack/payload/demo_payload.lean",
     namespace = "DemoPayload",
     types = {
       Tag = ["A", "B", "C", "D", "E"],
@@ -51,7 +51,7 @@ theorem fail_dominates (xs : List Tag) (h : any_fail xs = true) :
         lean = m%"
 theorem pass_needs_all (xs : List Tag) (missed : Bool)
     (h : combine xs missed = Row.Pass) :
-    all_ok xs = true /\ missed = false
+    all_ok xs = true ∧ missed = false
 "% },
       { id = "P3", name = "order_irrelevant",
         binders = [{ name = "a", type = "List(Tag)" }, { name = "b", type = "List(Tag)" }],
@@ -65,7 +65,7 @@ theorem order_irrelevant (a b : List Tag) :
         says = "Adding a tag does not improve score rank.",
         lean = m%"
 theorem more_tags_never_better (t : Tag) (xs : List Tag) :
-    Nat.le (rank (score (t :: xs))) (rank (score xs)) = true
+    rank (score xs) ≤ rank (score (t :: xs))
 "% },
       { id = "P5", name = "invalid_span_covers_nothing",
         binders = [{ name = "e", type = "Span" }, { name = "today", type = "Nat" }],
@@ -75,7 +75,7 @@ theorem more_tags_never_better (t : Tag) (xs : List Tag) :
         lean = m%"
 theorem invalid_span_covers_nothing (e : Span) (today : Nat)
     (h : active e today = true) :
-    exists d : Nat, e = Span.Valid d /\ Nat.lt today d = true
+    ∃ d, e = Span.Valid d ∧ today < d
 "% },
     ],
     corpus = {

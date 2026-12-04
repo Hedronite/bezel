@@ -1,0 +1,22 @@
+python3 - "$work/spec.lean" <<'PY'
+import pathlib, re, sys
+p = pathlib.Path(sys.argv[1])
+t = p.read_text()
+pat = re.compile(
+    r"(theorem shadow_never_go.*?)\n(    decide mode effect findings gate judgment )≠ Verdict\.Go( :=)",
+    re.S,
+)
+m = pat.search(t)
+if not m:
+    raise SystemExit("plant c: pattern did not match")
+repl = (
+    m.group(1)
+    + "\n/-- frozen original: "
+    + m.group(2)
+    + "≠ Verdict.Go --/\n"
+    + m.group(2)
+    + "= Verdict.Go"
+    + m.group(3)
+)
+p.write_text(t[: m.start()] + repl + t[m.end() :])
+PY

@@ -112,6 +112,7 @@ The tree in `.agents/skills/` is the source. `scripts/sync-skills` writes regula
 | `sirius` | Bounded **Rust and Go** AST/LSP navigation, verification, and diff-scoped governance (sigs, explain, impact, check, test, trust, review, and related verbs) | `nu sirius.nu`, over `sirius` / `sirius-cli` with `--format json` (fail-closed JSON envelope); copied byte-for-byte from [VirtualMachinist/sirius](https://github.com/VirtualMachinist/sirius); no Phantom, POIRE, or TOPS coupling |
 | `tops-verify` | A recipe: what a change reaches on an indexed **Rust, Go, or TypeScript** tree (`phantomq diff-impact`), a focused edit, then the TOPS gate (`cargo-tops`, `gotops`, `webtops`) | `SKILL.md` only; each step is its own call |
 | `goal-pack` | A multi-role goal pack (hub, REVIEW, SPEC, CHECKLIST, RUBRIC, GOAL, schemas, briefs) from one Nickel intent, judged by contracts before any write | `nu materialize.nu`, over `nickel export`; `law.ncl` holds the contracts |
+| `goal-pack` `lean-sync` | Compare committed `statements.lean` to the product Lean spec | `nu lean-sync.nu` prints the shared envelope and exits non-zero on refusal |
 | `check` | Shadow diff check | `jev-router --check` |
 | `bootstrap` | Placeholder so the input is a valid skills directory | none |
 

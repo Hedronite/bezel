@@ -171,7 +171,7 @@
   ],
   "namespace": "DemoPayload",
   "records": {},
-  "repo_path": "spec/demo_payload.lean",
+  "repo_path": "tests/goal-pack/payload/demo_payload.lean",
   "ties": [
     {
       "fns": [

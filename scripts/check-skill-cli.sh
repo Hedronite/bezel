@@ -1757,7 +1757,18 @@ for row in \
   "field-number-record:TYPE_SHAPE" \
   "empty-enum:TYPE_SHAPE" \
   "empty-payload:TYPE_SHAPE" \
-  "empty-record:TYPE_SHAPE"
+  "empty-record:TYPE_SHAPE" \
+  "types-map-scalar:TYPE_SHAPE" \
+  "records-map-scalar:TYPE_SHAPE" \
+  "record-def-number:TYPE_SHAPE" \
+  "record-def-bool:TYPE_SHAPE" \
+  "record-def-array:TYPE_SHAPE" \
+  "record-def-null:TYPE_SHAPE" \
+  "record-def-string:TYPE_SHAPE" \
+  "type-def-number:TYPE_SHAPE" \
+  "type-def-bool:TYPE_SHAPE" \
+  "type-def-null:TYPE_SHAPE" \
+  "type-def-string:TYPE_SHAPE"
 do
   dir=${row%%:*}
   code=${row##*:}

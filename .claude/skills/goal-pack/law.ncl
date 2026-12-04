@@ -35,7 +35,9 @@ let is_builtin_type = fun t => std.array.elem t ["Nat", "Bool"] in
 let has_float = fun t =>
   std.string.contains "F32" t || std.string.contains "Float" t || std.string.contains "float" t in
 let type_known = fun types records name =>
-  is_builtin_type name || std.record.has_field name types || std.record.has_field name records in
+  is_builtin_type name
+  || (std.typeof types == 'Record && std.record.has_field name types)
+  || (std.typeof records == 'Record && std.record.has_field name records) in
 let lean_type_name = fun t =>
   let rec go = fun s =>
     if list_inner s != null then "List " ++ go (list_inner s) else s in
@@ -57,9 +59,12 @@ let field_type_strings = fun types records name =>
         else []) (std.record.to_array def)
     else []
   else if std.record.has_field name records then
-    std.array.filter (fun x => std.typeof x == 'String)
-      (std.array.map (fun fname =>
-        std.record.get fname (std.record.get name records)) (std.record.fields (std.record.get name records)))
+    let rdef = std.record.get name records in
+    if std.typeof rdef != 'Record then []
+    else
+      std.array.filter (fun x => std.typeof x == 'String)
+        (std.array.map (fun fname =>
+          std.record.get fname rdef) (std.record.fields rdef))
   else [] in
 let strings_only = fun arr =>
   std.array.length (std.array.filter (fun c => (std.typeof c == 'String)) arr) == std.array.length arr in
@@ -87,10 +92,20 @@ let record_shape_error = fun name def =>
   else if strings_only (std.array.map (fun e => e.value) (std.record.to_array def)) then null
   else "TYPE_SHAPE: record %{name} field types must be strings" in
 let all_shape_errors = fun type_defs record_defs =>
-  std.array.flat_map (fun name =>
-    present [type_shape_error name (std.record.get name type_defs)]) (std.record.fields type_defs)
-  @ std.array.flat_map (fun name =>
-      present [record_shape_error name (std.record.get name record_defs)]) (std.record.fields record_defs) in
+  present [
+    (if std.typeof type_defs == 'Record then null else "TYPE_SHAPE: types must be a type map"),
+    (if std.typeof record_defs == 'Record then null else "TYPE_SHAPE: records must be a record map"),
+  ]
+  @ (if std.typeof type_defs == 'Record then
+      std.array.flat_map (fun name =>
+        present [type_shape_error name (std.record.get name type_defs)]) (std.record.fields type_defs)
+    else [])
+  @ (if std.typeof record_defs == 'Record then
+      std.array.flat_map (fun name =>
+        present [record_shape_error name (std.record.get name record_defs)]) (std.record.fields record_defs)
+    else []) in
+let schemas_shape_ok = fun type_defs record_defs =>
+  all_shape_errors type_defs record_defs == [] in
 let rec user_type_names_in = fun types records t =>
   if std.typeof t != 'String then []
   else if list_inner t != null then user_type_names_in types records (list_inner t)
@@ -133,11 +148,13 @@ let rec type_size_visit = fun types records list_max nat_max name visiting =>
         else acc) 0 (std.record.to_array def)
     else 0
   else if std.record.has_field name records then
-    let visit1 = visiting @ [name] in
-    std.array.fold_left (fun acc ft =>
-      acc * type_size_visit types records list_max nat_max ft visit1) 1
-      (std.array.map (fun fname =>
-        std.record.get fname (std.record.get name records)) (std.record.fields (std.record.get name records)))
+    let rdef = std.record.get name records in
+    if std.typeof rdef != 'Record then 0
+    else
+      let visit1 = visiting @ [name] in
+      std.array.fold_left (fun acc ft =>
+        acc * type_size_visit types records list_max nat_max ft visit1) 1
+        (std.array.map (fun fname => std.record.get fname rdef) (std.record.fields rdef))
   else 0 in
 let type_size = fun types records list_max nat_max name =>
   type_size_visit types records list_max nat_max name [] in
@@ -182,10 +199,12 @@ let lean_violations = fun ls steps =>
   let record_defs = if std.record.has_field "records" ls then ls.records else {} in
   let corpus = ls.corpus in
   let shape_vs = all_shape_errors type_defs record_defs in
-  let cyclic = cyclic_type_names type_defs record_defs in
+  let shapes_ok = shape_vs == [] in
+  let cyclic = if shapes_ok then cyclic_type_names type_defs record_defs else [] in
   let cycle_vs = std.array.map (fun n =>
     "TYPE_RECURSIVE: type %{n} is self or mutually recursive") cyclic in
-  let exprs = uniq (usage_type_exprs ls type_defs record_defs @ all_schema_type_exprs type_defs record_defs) in
+  let schema_exprs = if shapes_ok then all_schema_type_exprs type_defs record_defs else [] in
+  let exprs = uniq (usage_type_exprs ls type_defs record_defs @ schema_exprs) in
   let cls = std.array.map (classify_expr type_defs record_defs) exprs in
   let law_ids = std.array.map (fun l => l.id) ls.laws in
   let law_names = std.array.map (fun l => l.name) ls.laws in
@@ -226,8 +245,10 @@ let render_inductive = fun name def =>
       @ std.array.map (fun e => render_ctor e.field e.value) (std.record.to_array def))
   else "" in
 let render_structure = fun name fields_rec =>
-  join "\n" (["structure %{name} where"]
-    @ std.array.map (fun e => "  %{e.field} : %{lean_type_name e.value}") (std.record.to_array fields_rec)) in
+  if std.typeof fields_rec != 'Record then ""
+  else
+    join "\n" (["structure %{name} where"]
+      @ std.array.map (fun e => "  %{e.field} : %{lean_type_name e.value}") (std.record.to_array fields_rec)) in
 let type_spec_line = fun name def =>
   if std.typeof def == 'Array then "- `%{name}`: %{join ", " def}"
   else if std.typeof def == 'Record then
@@ -240,13 +261,16 @@ let type_spec_line = fun name def =>
     "- `%{name}`: %{join ", " ctors}"
   else "- `%{name}`" in
 let record_spec_line = fun name def =>
-  let ps = std.array.map (fun e => "%{e.field}: %{e.value}") (std.record.to_array def) in
-  "- `%{name}` record: %{join ", " ps}" in
+  if std.typeof def != 'Record then "- `%{name}` record: invalid"
+  else
+    let ps = std.array.map (fun e => "%{e.field}: %{e.value}") (std.record.to_array def) in
+    "- `%{name}` record: %{join ", " ps}" in
 let lean_spec_section = fun ls =>
-  let total = corpus_total ls in
   let records = if std.record.has_field "records" ls then ls.records else {} in
-  let type_lines = std.array.map (fun n =>
-    type_spec_line n (std.record.get n ls.types)) (std.record.fields ls.types) in
+  let total = if schemas_shape_ok ls.types records then corpus_total ls else 0 in
+  let type_lines = if std.typeof ls.types == 'Record then
+      std.array.map (fun n => type_spec_line n (std.record.get n ls.types)) (std.record.fields ls.types)
+    else [] in
   let helper_lines = if std.record.has_field "helpers" ls then
     std.array.flat_map (fun h =>
       if std.record.has_field "lean" h && h.lean != null then
@@ -263,8 +287,9 @@ let lean_spec_section = fun ls =>
     "### Types",
   ]
   @ type_lines
-  @ (if std.record.fields records == [] then [] else ["", "### Records"]
-     @ std.array.map (fun n => record_spec_line n (std.record.get n records)) (std.record.fields records))
+  @ (if std.typeof records != 'Record' || std.record.fields records == [] then []
+     else ["", "### Records"]
+       @ std.array.map (fun n => record_spec_line n (std.record.get n records)) (std.record.fields records))
   @ (if helper_lines == [] then [] else ["", "### Frozen helpers"] @ helper_lines)
   @ ["", "### Functions"]
   @ std.array.map (fun fn =>
@@ -284,10 +309,12 @@ let lean_fence_extra = fun ls =>
   "LEAN: lean4 checks %{ls.repo_path} exit 0; statements sync; corpus sync; ties green." in
 let lean_statements = fun ls =>
   let records = if std.record.has_field "records" ls then ls.records else {} in
-  let inductive_blocks = std.array.map (fun n =>
-    render_inductive n (std.record.get n ls.types)) (std.record.fields ls.types) in
-  let structure_blocks = std.array.map (fun n =>
-    render_structure n (std.record.get n records)) (std.record.fields records) in
+  let inductive_blocks = if std.typeof ls.types == 'Record then
+      std.array.map (fun n => render_inductive n (std.record.get n ls.types)) (std.record.fields ls.types)
+    else [] in
+  let structure_blocks = if std.typeof records == 'Record then
+      std.array.map (fun n => render_structure n (std.record.get n records)) (std.record.fields records)
+    else [] in
   let helper_blocks = if std.record.has_field "helpers" ls then
     present (std.array.map (fun h =>
       if std.record.has_field "lean" h && h.lean != null then h.lean else null) ls.helpers)
@@ -297,9 +324,10 @@ let lean_statements = fun ls =>
 let lean_corpus_json = fun ls =>
   let types = ls.types in
   let records = if std.record.has_field "records" ls then ls.records else {} in
+  let shapes_ok = schemas_shape_ok types records in
   let per_fn = std.record.from_array (std.array.map (fun fn => {
     field = fn.name,
-    value = fn_domain types records ls.corpus fn,
+    value = if shapes_ok then fn_domain types records ls.corpus fn else 0,
   }) ls.fns) in
   (std.serialize 'Json {
     repo_path = ls.repo_path,
@@ -309,7 +337,7 @@ let lean_corpus_json = fun ls =>
     cap = ls.corpus.cap,
     out = ls.corpus.out,
     domains = per_fn,
-    total = corpus_total ls,
+    total = if shapes_ok then corpus_total ls else 0,
     expect_map = if std.record.has_field "expect_map" ls.corpus then ls.corpus.expect_map else {},
     ties = ls.ties,
   }) ++ "\n" in

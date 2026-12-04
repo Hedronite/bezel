@@ -7,6 +7,7 @@ set -euo pipefail
 script_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 skills=${1:-$root/.agents/skills}
+bezel_root=${2:-$root}
 nu=${NU:-nu}
 
 fail() {
@@ -1632,7 +1633,7 @@ BEZEL_PRIVATE_HASHES="$priv/hashes.json" bash "$guard" "$priv/token" >"$priv/out
 [[ $status -eq 1 ]] || fail "private guard env hash file exit was $status"
 
 # ---------- goal-pack lean_spec repo fixtures (G2) ----------
-gp_repo="$root/tests/goal-pack"
+gp_repo="$bezel_root/tests/goal-pack"
 [[ -d "$gp_repo/bridle" && -d "$gp_repo/payload" ]] \
   || fail "missing tests/goal-pack/{bridle,payload}"
 if grep -rnE '/(Users|home)/|localhost|Obsidian|Atrium|100\.[0-9]+\.[0-9]+\.[0-9]+' "$gp_repo"; then

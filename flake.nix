@@ -759,7 +759,7 @@
             test "${skillsTreeOk}" = agents-skills
             bash ${./scripts}/check-skill-copies.sh ${./.agents/skills} ${./.claude/skills} ${./.grok/skills} ${./.cursor/skills}
             bash ${./scripts}/check-user-skills.sh ${./.agents/skills}
-            bash ${./scripts}/check-skill-cli.sh ${./.agents/skills}
+            bash ${./scripts}/check-skill-cli.sh ${./.agents/skills} ${./.}
             echo ok >"$out"
           '';
         }

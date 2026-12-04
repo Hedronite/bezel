@@ -1821,4 +1821,7 @@ if nat == bool_ or "Nat" not in nat or "Bool" not in bool_:
     raise SystemExit(f"record field types did not differ: {nat!r} vs {bool_!r}")
 PY
 
+python3 "$gp_repo/mutate_lean_spec_shape.py" \
+  || fail "lean_spec shape mutation test failed"
+
 echo "check-skill-cli: ok"

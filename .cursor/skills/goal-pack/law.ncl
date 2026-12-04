@@ -68,44 +68,171 @@ let field_type_strings = fun types records name =>
   else [] in
 let strings_only = fun arr =>
   std.array.length (std.array.filter (fun c => (std.typeof c == 'String)) arr) == std.array.length arr in
-let type_shape_error = fun name def =>
-  if std.typeof def == 'Array then
-    if std.array.length def == 0 then "TYPE_SHAPE: enum type %{name} has no constructors"
-    else if strings_only def then null
-    else "TYPE_SHAPE: enum type %{name} constructors must be strings"
-  else if std.typeof def == 'Record then
-    if std.array.length (std.record.to_array def) == 0 then
-      "TYPE_SHAPE: payload type %{name} has no constructors"
-    else
-      let bad = std.array.filter (fun e =>
-        let v = e.value in
-        if std.typeof v == 'Record then
-          let fields = std.record.to_array v in
-          if fields == [] then false
-          else !(strings_only (std.array.map (fun f => f.value) fields))
-        else true) (std.record.to_array def) in
-      if bad == [] then null else "TYPE_SHAPE: payload type %{name} has an invalid constructor field"
-  else "TYPE_SHAPE: type %{name} must be an enum array or a payload record" in
-let record_shape_error = fun name def =>
-  if std.typeof def != 'Record then "TYPE_SHAPE: record %{name} must be a field map"
-  else if std.record.fields def == [] then "TYPE_SHAPE: record %{name} has no fields"
-  else if strings_only (std.array.map (fun e => e.value) (std.record.to_array def)) then null
-  else "TYPE_SHAPE: record %{name} field types must be strings" in
-let all_shape_errors = fun type_defs record_defs =>
-  present [
-    (if std.typeof type_defs == 'Record then null else "TYPE_SHAPE: types must be a type map"),
-    (if std.typeof record_defs == 'Record then null else "TYPE_SHAPE: records must be a record map"),
-  ]
-  @ (if std.typeof type_defs == 'Record then
-      std.array.flat_map (fun name =>
-        present [type_shape_error name (std.record.get name type_defs)]) (std.record.fields type_defs)
-    else [])
-  @ (if std.typeof record_defs == 'Record then
-      std.array.flat_map (fun name =>
-        present [record_shape_error name (std.record.get name record_defs)]) (std.record.fields record_defs)
+let shape_err = fun path detail => "TYPE_SHAPE: %{path}: %{detail}" in
+let shape_is_int = fun v =>
+  if std.typeof v != 'Number then false
+  else if std.string.is_match "\\." (std.string.from_number v) then false
+  else true in
+let shape_string = fun path v =>
+  if std.typeof v == 'String then [] else [shape_err path "expected string"] in
+let shape_record = fun path v =>
+  if std.typeof v == 'Record then [] else [shape_err path "expected record"] in
+let shape_array = fun path v =>
+  if std.typeof v == 'Array then [] else [shape_err path "expected array"] in
+let shape_array_items = fun path arr item_fn =>
+  if std.typeof arr != 'Array then [shape_err path "expected array"]
+  else std.array.flat_map (fun i => item_fn i (std.array.at i arr))
+    (std.array.range 0 (std.array.length arr)) in
+let shape_int_range = fun path v lo hi =>
+  if !shape_is_int v then [shape_err path "expected integer"]
+  else if v < lo || v > hi then [shape_err path "integer must be between %{num lo} and %{num hi}"]
+  else [] in
+let shape_string_map = fun path map_r =>
+  if std.typeof map_r != 'Record then [shape_err path "expected record"]
+  else std.array.flat_map (fun e =>
+      shape_string "%{path}.%{e.field}" e.value) (std.record.to_array map_r) in
+let shape_arg = fun path a =>
+  shape_record path a
+  @ (if std.typeof a == 'Record then
+      (if std.record.has_field "name" a then shape_string "%{path}.name" a.name
+       else [shape_err path "missing required field name"])
+      @ (if std.record.has_field "type" a then shape_string "%{path}.type" a.type
+         else [shape_err path "missing required field type"])
     else []) in
-let schemas_shape_ok = fun type_defs record_defs =>
-  all_shape_errors type_defs record_defs == [] in
+let shape_type_def = fun path def =>
+  if std.typeof def == 'Array then
+    if std.array.length def == 0 then [shape_err path "enum must be a non-empty string array"]
+    else if strings_only def then [] else [shape_err path "enum constructors must be strings"]
+  else if std.typeof def == 'Record then
+    let ctors = std.record.to_array def in
+    if ctors == [] then [shape_err path "payload type must be a non-empty constructor record"]
+    else std.array.flat_map (fun e =>
+      let cp = "%{path}.%{e.field}" in
+      let v = e.value in
+      if std.typeof v == 'Record then
+        let fs = std.record.to_array v in
+        if fs == [] then [] else
+          if strings_only (std.array.map (fun f => f.value) fs) then []
+          else [shape_err cp "constructor fields must be strings"]
+      else [shape_err cp "constructor must be a record of string fields or nullary {}"]) ctors
+  else [shape_err path "type must be a non-empty string array or a non-empty constructor record"] in
+let shape_row_def = fun path def =>
+  shape_record path def
+  @ (if std.typeof def == 'Record then
+      if std.record.fields def == [] then [shape_err path "record must be a non-empty field map"]
+      else if strings_only (std.array.map (fun e => e.value) (std.record.to_array def)) then []
+      else [shape_err path "record field types must be strings"]
+    else []) in
+let shape_fn = fun path fn =>
+  shape_record path fn
+  @ (if std.typeof fn == 'Record then
+      (if std.record.has_field "name" fn then shape_string "%{path}.name" fn.name
+       else [shape_err path "missing required field name"])
+      @ (if std.record.has_field "returns" fn then shape_string "%{path}.returns" fn.returns
+         else [shape_err path "missing required field returns"])
+      @ (if std.record.has_field "args" fn then
+          shape_array_items "%{path}.args" fn.args
+            (fun i a => shape_arg "%{path}.args[%{num i}]" a)
+        else [shape_err path "missing required field args"])
+    else []) in
+let shape_helper = fun path h =>
+  shape_fn path h
+  @ (if std.typeof h == 'Record && std.record.has_field "lean" h && h.lean != null then
+      shape_string "%{path}.lean" h.lean else []) in
+let shape_law = fun path l =>
+  shape_record path l
+  @ (if std.typeof l == 'Record then
+      (if std.record.has_field "id" l then shape_string "%{path}.id" l.id
+       else [shape_err path "missing required field id"])
+      @ (if std.record.has_field "name" l then shape_string "%{path}.name" l.name
+         else [shape_err path "missing required field name"])
+      @ (if std.record.has_field "says" l then shape_string "%{path}.says" l.says
+         else [shape_err path "missing required field says"])
+      @ (if std.record.has_field "lean" l then shape_string "%{path}.lean" l.lean
+         else [shape_err path "missing required field lean"])
+      @ (if std.record.has_field "binders" l then
+          shape_array_items "%{path}.binders" l.binders
+            (fun i a => shape_arg "%{path}.binders[%{num i}]" a)
+        else [shape_err path "missing required field binders"])
+      @ (if std.record.has_field "given" l && l.given != null then
+          if std.typeof l.given != 'Array then [shape_err "%{path}.given" "expected array"]
+          else if strings_only l.given then [] else [shape_err "%{path}.given" "must be an array of strings"]
+        else [])
+      @ (if std.record.has_field "exists" l && l.exists != null then
+          shape_array_items "%{path}.exists" l.exists
+            (fun i a => shape_arg "%{path}.exists[%{num i}]" a)
+        else [])
+    else []) in
+let shape_corpus = fun path c =>
+  shape_record path c
+  @ (if std.typeof c == 'Record then
+      (if std.record.has_field "list_max" c then shape_int_range "%{path}.list_max" c.list_max 0 16
+       else [shape_err path "missing required field list_max"])
+      @ (if std.record.has_field "cap" c then
+          if shape_is_int c.cap then
+            if c.cap >= 1 then [] else [shape_err "%{path}.cap" "expected integer >= 1"]
+          else [shape_err "%{path}.cap" "expected integer >= 1"]
+        else [shape_err path "missing required field cap"])
+      @ (if std.record.has_field "out" c then shape_string "%{path}.out" c.out
+         else [shape_err path "missing required field out"])
+      @ (if std.record.has_field "nat_max" c then shape_int_range "%{path}.nat_max" c.nat_max 0 100000
+         else [])
+      @ (if std.record.has_field "domains" c then shape_string_map "%{path}.domains" c.domains else [])
+      @ (if std.record.has_field "expect_map" c then shape_string_map "%{path}.expect_map" c.expect_map else [])
+    else []) in
+let shape_tie = fun path t =>
+  shape_record path t
+  @ (if std.typeof t == 'Record then
+      (if std.record.has_field "impl" t then shape_string "%{path}.impl" t.impl
+       else [shape_err path "missing required field impl"])
+      @ (if std.record.has_field "repo" t then shape_string "%{path}.repo" t.repo
+         else [shape_err path "missing required field repo"])
+      @ (if std.record.has_field "test" t then shape_string "%{path}.test" t.test
+         else [shape_err path "missing required field test"])
+      @ (if std.record.has_field "fns" t then
+          if std.typeof t.fns != 'Array then [shape_err "%{path}.fns" "expected array"]
+          else if strings_only t.fns then [] else [shape_err "%{path}.fns" "must be an array of strings"]
+        else [shape_err path "missing required field fns"])
+    else []) in
+let lean_spec_shape_errors = fun ls =>
+  let root = "lean_spec" in
+  if std.typeof ls != 'Record then [shape_err root "must be a record"]
+  else
+    let req = fun k =>
+      if std.record.has_field k ls then [] else [shape_err root "missing required field %{k}"] in
+    req "repo_path" @ req "namespace" @ req "types" @ req "fns" @ req "laws" @ req "corpus" @ req "ties"
+    @ (if std.record.has_field "repo_path" ls then shape_string "%{root}.repo_path" ls.repo_path else [])
+    @ (if std.record.has_field "namespace" ls then shape_string "%{root}.namespace" ls.namespace else [])
+    @ (if std.record.has_field "types" ls then
+        let tp = "%{root}.types" in
+        if std.typeof ls.types != 'Record then [shape_err tp "expected record"]
+        else std.array.flat_map (fun n => shape_type_def "%{tp}.%{n}" (std.record.get n ls.types))
+          (std.record.fields ls.types)
+      else [])
+    @ (if std.record.has_field "records" ls && ls.records != null then
+        let rp = "%{root}.records" in
+        if std.typeof ls.records != 'Record then [shape_err rp "expected record"]
+        else std.array.flat_map (fun n => shape_row_def "%{rp}.%{n}" (std.record.get n ls.records))
+          (std.record.fields ls.records)
+      else [])
+    @ (if std.record.has_field "fns" ls then
+        shape_array_items "%{root}.fns" ls.fns
+          (fun i fn => shape_fn "%{root}.fns[%{num i}]" fn)
+      else [])
+    @ (if std.record.has_field "helpers" ls && ls.helpers != null then
+        shape_array_items "%{root}.helpers" ls.helpers
+          (fun i h => shape_helper "%{root}.helpers[%{num i}]" h)
+      else [])
+    @ (if std.record.has_field "laws" ls then
+        shape_array_items "%{root}.laws" ls.laws
+          (fun i law => shape_law "%{root}.laws[%{num i}]" law)
+      else [])
+    @ (if std.record.has_field "corpus" ls then shape_corpus "%{root}.corpus" ls.corpus else [])
+    @ (if std.record.has_field "ties" ls then
+        shape_array_items "%{root}.ties" ls.ties
+          (fun i tie => shape_tie "%{root}.ties[%{num i}]" tie)
+      else []) in
+let lean_spec_shape_ok = fun ls => lean_spec_shape_errors ls == [] in
 let rec user_type_names_in = fun types records t =>
   if std.typeof t != 'String then []
   else if list_inner t != null then user_type_names_in types records (list_inner t)
@@ -166,7 +293,7 @@ let fn_domain = fun types records corpus fn =>
     acc * type_size types records lm nm arg.type) 1 fn.args in
 let corpus_total = fun ls =>
   let types = ls.types in
-  let records = if std.record.has_field "records" ls then ls.records else {} in
+  let records = if std.record.has_field "records" ls && ls.records != null then ls.records else {} in
   std.array.fold_left (fun acc fn =>
     acc + fn_domain types records ls.corpus fn) 0 ls.fns in
 let path_owned = fun steps target =>
@@ -190,21 +317,21 @@ let usage_type_exprs = fun ls types records =>
   std.array.flat_map (fun fn => arg_types fn.args @ [fn.returns]) ls.fns
   @ std.array.flat_map (fun l =>
       std.array.map (fun b => b.type) l.binders
-      @ (if std.record.has_field "exists" l then std.array.map (fun b => b.type) l.exists else [])) ls.laws
-  @ (if std.record.has_field "helpers" ls then
+      @ (if std.record.has_field "exists" l && l.exists != null then
+          std.array.map (fun b => b.type) l.exists else [])) ls.laws
+  @ (if std.record.has_field "helpers" ls && ls.helpers != null then
       std.array.flat_map (fun h => arg_types h.args @ [h.returns]) ls.helpers else []) in
 let lean_violations = fun ls steps =>
   if ls == null then [] else
+  let shape_vs = lean_spec_shape_errors ls in
+  if shape_vs != [] then shape_vs else
   let type_defs = ls.types in
-  let record_defs = if std.record.has_field "records" ls then ls.records else {} in
+  let record_defs = if std.record.has_field "records" ls && ls.records != null then ls.records else {} in
   let corpus = ls.corpus in
-  let shape_vs = all_shape_errors type_defs record_defs in
-  let shapes_ok = shape_vs == [] in
-  let cyclic = if shapes_ok then cyclic_type_names type_defs record_defs else [] in
+  let cyclic = cyclic_type_names type_defs record_defs in
   let cycle_vs = std.array.map (fun n =>
     "TYPE_RECURSIVE: type %{n} is self or mutually recursive") cyclic in
-  let schema_exprs = if shapes_ok then all_schema_type_exprs type_defs record_defs else [] in
-  let exprs = uniq (usage_type_exprs ls type_defs record_defs @ schema_exprs) in
+  let exprs = uniq (usage_type_exprs ls type_defs record_defs @ all_schema_type_exprs type_defs record_defs) in
   let cls = std.array.map (classify_expr type_defs record_defs) exprs in
   let law_ids = std.array.map (fun l => l.id) ls.laws in
   let law_names = std.array.map (fun l => l.name) ls.laws in
@@ -214,7 +341,7 @@ let lean_violations = fun ls steps =>
     std.array.length (std.array.filter (fun x => x == n) law_names) > 1) law_names) in
   let unquant = std.array.map (fun l => l.id) (std.array.filter (fun l =>
     std.array.length l.binders == 0) ls.laws) in
-  let total = if cyclic == [] && shape_vs == [] then corpus_total ls else 0 in
+  let total = if cyclic == [] then corpus_total ls else 0 in
   let cap = corpus.cap in
   let tie_vs = if std.array.length ls.ties == 0 then ["TIE_MISSING: lean_spec ties is empty"] else [] in
   let unowned = present [
@@ -223,7 +350,7 @@ let lean_violations = fun ls steps =>
   ] @ std.array.flat_map (fun t =>
       if path_owned steps t.test then [] else
       ["SPEC_UNOWNED: no step path covers tie test %{t.test}"]) ls.ties in
-  shape_vs @ cycle_vs @ present [
+  cycle_vs @ present [
     (if unquant == [] then null else "LAW_UNQUANTIFIED: laws %{join ", " unquant} have no binder"),
     (if dup_ids == [] && dup_names == [] then null
      else "LAW_ID_DUP: duplicate law id or name %{join ", " (dup_ids @ dup_names)}"),
@@ -266,13 +393,15 @@ let record_spec_line = fun name def =>
     let ps = std.array.map (fun e => "%{e.field}: %{e.value}") (std.record.to_array def) in
     "- `%{name}` record: %{join ", " ps}" in
 let lean_spec_section = fun ls =>
-  let records = if std.record.has_field "records" ls then ls.records else {} in
-  let shapes_ok = schemas_shape_ok ls.types records in
+  if std.typeof ls != 'Record then "## lean_spec\n\n(shape invalid)\n"
+  else
+  let records = if std.record.has_field "records" ls && ls.records != null then ls.records else {} in
+  let shapes_ok = lean_spec_shape_ok ls in
   let total = if shapes_ok then corpus_total ls else 0 in
   let type_lines = if shapes_ok then
       std.array.map (fun n => type_spec_line n (std.record.get n ls.types)) (std.record.fields ls.types)
     else [] in
-  let helper_lines = if std.record.has_field "helpers" ls then
+  let helper_lines = if std.record.has_field "helpers" ls && ls.helpers != null then
     std.array.flat_map (fun h =>
       if std.record.has_field "lean" h && h.lean != null then
         ["- `%{h.name}`: frozen helper (see statements.lean)"] else []) ls.helpers
@@ -307,26 +436,33 @@ let lean_rubric_rows = [
   { id = "L3", pass = "every tie runs the full corpus with zero skips", fail = "a tie skips cases or is missing" },
 ] in
 let lean_fence_extra = fun ls =>
-  "LEAN: lean4 checks %{ls.repo_path} exit 0; statements sync; corpus sync; ties green." in
+  if std.typeof ls != 'Record || !lean_spec_shape_ok ls then
+    "LEAN: lean_spec shape invalid; fix TYPE_SHAPE before export."
+  else
+    "LEAN: lean4 checks %{ls.repo_path} exit 0; statements sync; corpus sync; ties green." in
 let lean_statements = fun ls =>
-  let records = if std.record.has_field "records" ls then ls.records else {} in
-  let shapes_ok = schemas_shape_ok ls.types records in
+  if std.typeof ls != 'Record then ""
+  else
+  let records = if std.record.has_field "records" ls && ls.records != null then ls.records else {} in
+  let shapes_ok = lean_spec_shape_ok ls in
   let inductive_blocks = if shapes_ok then
       std.array.map (fun n => render_inductive n (std.record.get n ls.types)) (std.record.fields ls.types)
     else [] in
   let structure_blocks = if shapes_ok then
       std.array.map (fun n => render_structure n (std.record.get n records)) (std.record.fields records)
     else [] in
-  let helper_blocks = if std.record.has_field "helpers" ls then
+  let helper_blocks = if std.record.has_field "helpers" ls && ls.helpers != null then
     present (std.array.map (fun h =>
       if std.record.has_field "lean" h && h.lean != null then h.lean else null) ls.helpers)
   else [] in
   let law_blocks = std.array.map (fun l => l.lean) ls.laws in
   join "\n\n" (inductive_blocks @ structure_blocks @ helper_blocks @ law_blocks) ++ "\n" in
 let lean_corpus_json = fun ls =>
+  if std.typeof ls != 'Record then "{}"
+  else
   let types = ls.types in
-  let records = if std.record.has_field "records" ls then ls.records else {} in
-  let shapes_ok = schemas_shape_ok types records in
+  let records = if std.record.has_field "records" ls && ls.records != null then ls.records else {} in
+  let shapes_ok = lean_spec_shape_ok ls in
   let per_fn = std.record.from_array (std.array.map (fun fn => {
     field = fn.name,
     value = if shapes_ok then fn_domain types records ls.corpus fn else 0,

@@ -1708,9 +1708,9 @@ else:
     raise SystemExit("missing statements.lean")
 PY
 )
-echo "$stmt" | rg -q '^inductive Tag where' || fail "statements.lean missing inductive Tag"
-echo "$stmt" | rg -q '^def any_fail \(xs : List Tag\)' || fail "statements.lean missing frozen any_fail"
-echo "$stmt" | rg -q '^theorem fail_dominates' || fail "statements.lean missing fail_dominates theorem"
+echo "$stmt" | grep -q '^inductive Tag where' || fail "statements.lean missing inductive Tag"
+echo "$stmt" | grep -q '^def any_fail (xs : List Tag)' || fail "statements.lean missing frozen any_fail"
+echo "$stmt" | grep -q '^theorem fail_dominates' || fail "statements.lean missing fail_dominates theorem"
 
 if ! "$nickel" export --format json "$gp_repo/positive/tie-hash-owned/pack.ncl" >"$work/out" 2>"$work/out.err"; then
   cat "$work/out.err" >&2

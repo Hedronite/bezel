@@ -1713,7 +1713,7 @@ doc = json.load(open(sys.argv[1], encoding="utf-8"))
 want, name, golden = int(sys.argv[2]), sys.argv[3], pathlib.Path(sys.argv[4])
 files = {f["path"]: f["content"] for f in doc["files"]}
 lean = {p.rsplit("/", 1)[1]: c for p, c in files.items() if f"/lean/{name}/" in p}
-expected = sorted(p.name for p in golden.iterdir() if p.name != "spec-section.md")
+expected = sorted(p.name for p in golden.iterdir() if p.name != "spec-section.golden")
 if sorted(lean) != expected or len(expected) != 2:
     raise SystemExit(f"{name}: rendered {sorted(lean)}, golden {expected}")
 for fname, content in lean.items():
@@ -1721,7 +1721,7 @@ for fname, content in lean.items():
         raise SystemExit(f"{name}: {fname} differs from the checked-in render")
 spec = next(c for p, c in files.items() if p.endswith(f"SPEC-{name}.md"))
 section = spec[spec.index("## Lean spec"):spec.index("## File owners")].rstrip() + "\n"
-if (golden / "spec-section.md").read_text(encoding="utf-8") != section:
+if (golden / "spec-section.golden").read_text(encoding="utf-8") != section:
     raise SystemExit(f"{name}: the SPEC section differs from the checked-in render")
 if f"computed total: {want}\n" not in section:
     raise SystemExit(f"{name}: corpus total is not {want}")

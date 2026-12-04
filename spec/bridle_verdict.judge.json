@@ -1,0 +1,38 @@
+{
+  "cap": 500,
+  "corpus_sha256": "ec6da00fd4add8baa42f16f0bf9a92439761e7e8d8106089f2ba471819b801dd",
+  "examples": [
+    "active_read_above_bar_goes",
+    "shadow_read_checks",
+    "shadow_secret_holds"
+  ],
+  "expect_map": {},
+  "functions": [
+    "decide"
+  ],
+  "helpers": [],
+  "laws": [
+    "shadow_never_go",
+    "secret_active_always_hold",
+    "external_never_go",
+    "out_of_scope_never_go",
+    "blocking_findings_active_hold",
+    "unpassed_gate_never_go",
+    "empty_findings_not_approval_for_mutations",
+    "local_cmd_requires_judgment_above_bar"
+  ],
+  "list_max": 0,
+  "namespace": "BridleVerdict",
+  "nat_max": 0,
+  "records": [],
+  "spec": "spec/bridle_verdict.lean",
+  "types": [
+    "EffectKind",
+    "Findings",
+    "GateState",
+    "Judgment",
+    "Mode",
+    "Verdict"
+  ],
+  "unreached": {}
+}

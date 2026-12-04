@@ -37,7 +37,9 @@ tools stay supported; this tree does not turn them off.
 `{ ok, command, data, meta? }` or
 `{ ok: false, command, error: { kind, message, exit } }`.
 
-`goal-pack` is the Tier-2 skill: `SKILL.md`, `law.ncl`, and `materialize.nu`.
+`goal-pack` is the Tier-2 skill: `SKILL.md`, `law.ncl`, `materialize.nu`, and
+the Lean judge (`judge.sh`, `Judge.lean`), which needs a Lean toolchain that
+the flake does not provide.
 You write a plain-data `intent.ncl`; `law.ncl` renders every pack file and
 holds the contracts; `materialize.nu` runs `nickel export`, checks identity,
 seat roles, and path safety, then writes bytes atomically. A pack composes

@@ -1,54 +1,14 @@
-import Lean.Data.Json
-
-open Lean
+import bridle_verdict_frozen
 
 /-!
-  Bridle verdict core (Bezel P2 bend-retire-lean G2).
-  Finite domain: 2×6×3×4×3 = 432 exhaustive cases.
+  Bridle verdict core: the function under test and its proofs.
+
+  The types, signatures, laws and examples are in `bridle_verdict_frozen.lean`,
+  rendered from the goal pack. This file never restates them. The judge
+  (`.agents/skills/goal-pack/judge.sh`) computes the conformance corpus.
 -/
 
 namespace BridleVerdict
-
-inductive Mode
-  | Shadow
-  | Active
-  deriving DecidableEq, Repr, Inhabited
-
-inductive EffectKind
-  | ReadSafe
-  | WriteInScope
-  | LocalCmdUnclear
-  | WriteOutOfScope
-  | ExternalIrreversible
-  | Secret
-  deriving DecidableEq, Repr, Inhabited
-
-inductive Findings
-  | Empty
-  | Clear
-  | Blocking
-  deriving DecidableEq, Repr, Inhabited
-
-inductive GateState
-  | Passed
-  | Failed
-  | Vacuous
-  | NotRun
-  deriving DecidableEq, Repr, Inhabited
-
-inductive Judgment
-  | Absent
-  | BelowBar
-  | AboveBar
-  deriving DecidableEq, Repr, Inhabited
-
-inductive Verdict
-  | Go
-  | Check
-  | Hold
-  deriving DecidableEq, Repr, Inhabited
-
-/-! ### Pure decision function -/
 
 def decide (mode : Mode) (effect : EffectKind) (findings : Findings) (gate : GateState) (judgment : Judgment) : Verdict :=
   match mode with
@@ -97,41 +57,33 @@ def decide (mode : Mode) (effect : EffectKind) (findings : Findings) (gate : Gat
         | GateState.Failed => Verdict.Hold
         | GateState.Vacuous | GateState.NotRun => Verdict.Check
 
-/-! ### Universally quantified laws -/
-
-theorem shadow_never_go (mode : Mode) (effect : EffectKind) (findings : Findings) (gate : GateState)
-    (judgment : Judgment) (h : mode = Mode.Shadow) :
-    decide mode effect findings gate judgment ≠ Verdict.Go := by
+theorem shadow_never_go : Law_shadow_never_go decide := by
+  intro mode effect findings gate judgment h
   rw [h]
   cases effect <;> cases findings <;> cases gate <;> cases judgment <;> simp [decide]
 
-theorem secret_active_always_hold (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment)
-    (h : mode = Mode.Active) :
-    decide mode EffectKind.Secret findings gate judgment = Verdict.Hold := by
+theorem secret_active_always_hold : Law_secret_active_always_hold decide := by
+  intro mode findings gate judgment h
   rw [h]
   cases findings <;> cases gate <;> cases judgment <;> simp [decide]
 
-theorem external_never_go (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment)
-    (h : mode = Mode.Active) :
-    decide mode EffectKind.ExternalIrreversible findings gate judgment ≠ Verdict.Go := by
+theorem external_never_go : Law_external_never_go decide := by
+  intro mode findings gate judgment h
   rw [h]
   cases findings <;> cases gate <;> cases judgment <;> simp [decide]
 
-theorem out_of_scope_never_go (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment)
-    (h : mode = Mode.Active) :
-    decide mode EffectKind.WriteOutOfScope findings gate judgment ≠ Verdict.Go := by
+theorem out_of_scope_never_go : Law_out_of_scope_never_go decide := by
+  intro mode findings gate judgment h
   rw [h]
   cases findings <;> cases gate <;> cases judgment <;> simp [decide]
 
-theorem blocking_findings_active_hold (mode : Mode) (effect : EffectKind) (gate : GateState) (judgment : Judgment)
-    (h : mode = Mode.Active) :
-    decide mode effect Findings.Blocking gate judgment = Verdict.Hold := by
+theorem blocking_findings_active_hold : Law_blocking_findings_active_hold decide := by
+  intro mode effect gate judgment h
   rw [h]
   cases effect <;> cases gate <;> cases judgment <;> simp [decide]
 
-theorem unpassed_gate_never_go (mode : Mode) (effect : EffectKind) (findings : Findings) (gate : GateState)
-    (judgment : Judgment) (h : mode = Mode.Active) (hg : gate ≠ GateState.Passed) :
-    decide mode effect findings gate judgment ≠ Verdict.Go := by
+theorem unpassed_gate_never_go : Law_unpassed_gate_never_go decide := by
+  intro mode effect findings gate judgment h hg
   rw [h]
   rcases gate with _ | _ | _ | _
   · exact absurd rfl hg
@@ -139,93 +91,21 @@ theorem unpassed_gate_never_go (mode : Mode) (effect : EffectKind) (findings : F
   · cases effect <;> cases findings <;> cases judgment <;> simp [decide]
   · cases effect <;> cases findings <;> cases judgment <;> simp [decide]
 
-theorem empty_findings_not_approval_for_mutations (mode : Mode) (effect : EffectKind) (gate : GateState)
-    (judgment : Judgment) (h : mode = Mode.Active) (he : effect ≠ EffectKind.ReadSafe)
-    (hj : judgment = Judgment.Absent) :
-    decide mode effect Findings.Empty gate judgment ≠ Verdict.Go := by
+theorem empty_findings_not_approval_for_mutations : Law_empty_findings_not_approval_for_mutations decide := by
+  intro mode effect gate judgment h he hj
   rw [h, hj]
   cases effect
   case ReadSafe => exact (he rfl).elim
   case WriteInScope | LocalCmdUnclear | WriteOutOfScope | ExternalIrreversible | Secret =>
     cases gate <;> simp [decide]
 
-theorem local_cmd_requires_judgment_above_bar (mode : Mode) (findings : Findings) (gate : GateState)
-    (judgment : Judgment) (h : mode = Mode.Active)
-    (hg : decide mode EffectKind.LocalCmdUnclear findings gate judgment = Verdict.Go) :
-    judgment = Judgment.AboveBar := by
+theorem local_cmd_requires_judgment_above_bar : Law_local_cmd_requires_judgment_above_bar decide := by
+  intro mode findings gate judgment h hg
   rw [h] at hg
   cases findings <;> cases gate <;> cases judgment <;> simp [decide] at hg <;> rfl
 
-/-! ### JSON corpus emission -/
-
-def modeStr : Mode → String
-  | .Shadow => "Shadow"
-  | .Active => "Active"
-
-def effectStr : EffectKind → String
-  | .ReadSafe => "ReadSafe"
-  | .WriteInScope => "WriteInScope"
-  | .LocalCmdUnclear => "LocalCmdUnclear"
-  | .WriteOutOfScope => "WriteOutOfScope"
-  | .ExternalIrreversible => "ExternalIrreversible"
-  | .Secret => "Secret"
-
-def findingsStr : Findings → String
-  | .Empty => "Empty"
-  | .Clear => "Clear"
-  | .Blocking => "Blocking"
-
-def gateStr : GateState → String
-  | .Passed => "Passed"
-  | .Failed => "Failed"
-  | .Vacuous => "Vacuous"
-  | .NotRun => "NotRun"
-
-def judgmentStr : Judgment → String
-  | .Absent => "Absent"
-  | .BelowBar => "BelowBar"
-  | .AboveBar => "AboveBar"
-
-def verdictStr : Verdict → String
-  | .Go => "Go"
-  | .Check => "Check"
-  | .Hold => "Hold"
-
-def caseJson (mode : Mode) (effect : EffectKind) (findings : Findings) (gate : GateState) (judgment : Judgment)
-    (verdict : Verdict) : Json :=
-  Json.mkObj [
-    ("fn", Json.str "decide"),
-    ("input", Json.mkObj [
-      ("mode", Json.str (modeStr mode)),
-      ("effect", Json.str (effectStr effect)),
-      ("findings", Json.str (findingsStr findings)),
-      ("gate", Json.str (gateStr gate)),
-      ("judgment", Json.str (judgmentStr judgment))]),
-    ("expect", Json.str (verdictStr verdict))]
-
-def modes : List Mode := [.Shadow, .Active]
-def effects : List EffectKind :=
-  [.ReadSafe, .WriteInScope, .LocalCmdUnclear, .WriteOutOfScope, .ExternalIrreversible, .Secret]
-def findingses : List Findings := [.Empty, .Clear, .Blocking]
-def gates : List GateState := [.Passed, .Failed, .Vacuous, .NotRun]
-def judgments : List Judgment := [.Absent, .BelowBar, .AboveBar]
-
-def allCases : List Json :=
-  modes.flatMap fun mode =>
-    effects.flatMap fun effect =>
-      findingses.flatMap fun findings =>
-        gates.flatMap fun gate =>
-          judgments.map fun judgment =>
-            let v := decide mode effect findings gate judgment
-            caseJson mode effect findings gate judgment v
-
-def emitCorpus : IO Unit := do
-  let doc := Json.mkObj [
-    ("spec", Json.str "spec/bridle_verdict.lean"),
-    ("lean_version", Json.str "4.35.0"),
-    ("cases", Json.arr allCases.toArray) ]
-  IO.println doc.compress
+theorem active_read_above_bar_goes : Example_active_read_above_bar_goes decide := by exact rfl
+theorem shadow_read_checks : Example_shadow_read_checks decide := by exact rfl
+theorem shadow_secret_holds : Example_shadow_secret_holds decide := by exact rfl
 
 end BridleVerdict
-
-def main : IO Unit := BridleVerdict.emitCorpus

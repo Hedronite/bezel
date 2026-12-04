@@ -80,10 +80,8 @@ EXPECTED = [
     ("payload", r"types\.(Span|Tag)", DROP, f"{HELPER} TYPE_UNKNOWN"),
     ("payload", r"types\.Tag\[\d+\]", DROP, HELPER),
     ("payload", r"types\.Span\.Valid", DROP, HELPER),
-    # Row: Pass and Fail are in claims, Gap nowhere, Skip and Idle unreached,
-    # Unset both
-    ("payload", r"types\.Row\[[01]\]", DROP, f"{EM} {HELPER}"),
-    ("payload", r"types\.Row\[2\]", DROP, EM),
+    # Row: Pass, Fail and Gap are in claims, Skip and Idle unreached, Unset both
+    ("payload", r"types\.Row\[[012]\]", DROP, f"{EM} {HELPER}"),
     ("payload", r"types\.Row\[[34]\]", DROP, f"{EM} {UNREACHED}"),
     ("payload", r"types\.Row\[5\]", DROP, f"{EM} {HELPER} {UNREACHED}"),
 ]

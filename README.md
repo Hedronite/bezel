@@ -112,7 +112,7 @@ The tree in `.agents/skills/` is the source. `scripts/sync-skills` writes regula
 | `sirius` | Bounded **Rust and Go** AST/LSP navigation, verification, and diff-scoped governance (sigs, explain, impact, check, test, trust, review, and related verbs) | `nu sirius.nu`, over `sirius` / `sirius-cli` with `--format json` (fail-closed JSON envelope); copied byte-for-byte from [VirtualMachinist/sirius](https://github.com/VirtualMachinist/sirius); no Phantom, POIRE, or TOPS coupling |
 | `tops-verify` | A recipe: what a change reaches on an indexed **Rust, Go, or TypeScript** tree (`phantomq diff-impact`), a focused edit, then the TOPS gate (`cargo-tops`, `gotops`, `webtops`) | `SKILL.md` only; each step is its own call |
 | `goal-pack` | A multi-role goal pack (hub, REVIEW, SPEC, CHECKLIST, RUBRIC, GOAL, schemas, briefs) from one Nickel intent, judged by contracts before any write | `nu materialize.nu`, over `nickel export`; `law.ncl` holds the contracts |
-| `goal-pack` `lean-sync` | Compare committed `statements.lean` to the product Lean spec | `nu lean-sync.nu` prints the shared envelope and exits non-zero on refusal |
+| `goal-pack` judge | Whether a writer's Lean module proves the pack's laws about its own functions, and which conformance corpus those functions produce | `bash judge.sh`, over `lean` and `perl`; exit 0 and a last line of `JUDGE_OK` is the only pass |
 | `check` | Shadow diff check | `jev-router --check` |
 | `bootstrap` | Placeholder so the input is a valid skills directory | none |
 
@@ -204,7 +204,7 @@ If a later oh-my-pi release drops a platform, `packages/omp-pin.nix` throws for 
 - `jev-router` is the Rust `bezel-bridle` 0.2.1 binary. The JavaScript prototype it replaced has been removed.
 - Live transport is off. Every Jev surface defaults to shadow.
 - Skills ship from one tree and install as regular files. MCP stays supported.
-- **Formal laws:** Bridle verdict law is [`spec/bridle_verdict.lean`](spec/bridle_verdict.lean) (pure Lean 4, 432 exhaustive cases). The deterministic corpus is [`conformance/bridle_verdict.json`](conformance/bridle_verdict.json); regenerate and byte-compare with [`scripts/lean-corpus-check.sh`](scripts/lean-corpus-check.sh) (uses `nixpkgs#lean4` or `LEAN=lean`). Adopters replay the corpus in Rust (G3); no Lean at runtime.
+- **Formal laws:** the bridle verdict's types, laws and examples are [`spec/bridle_verdict_frozen.lean`](spec/bridle_verdict_frozen.lean), rendered from a goal pack; the function and its proofs are [`spec/bridle_verdict.lean`](spec/bridle_verdict.lean). The goal-pack judge checks the proofs through the Lean kernel, computes the 432 cases itself and byte-compares them with the pinned [`conformance/bridle_verdict.json`](conformance/bridle_verdict.json). CI runs it with [`scripts/lean-judge-check.sh`](scripts/lean-judge-check.sh) (Lean 4.35.0). Adopters replay the corpus in Rust; no Lean at runtime.
 
 ## Direction (planned)
 

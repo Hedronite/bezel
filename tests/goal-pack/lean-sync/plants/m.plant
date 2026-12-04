@@ -1,1 +1,0 @@
-printf '\ninstance plantInst : Inhabited Nat := ⟨0⟩\n' >>"$work/spec.lean"

@@ -75,7 +75,7 @@ let set_of = fun arr =>
   std.record.from_array (std.array.map (fun x => { field = x, value = true }) arr) in
 let in_set = fun set x => std.record.has_field x set in
 let LEAN_IDENT = "^[A-Za-z_][A-Za-z0-9_']*$" in
-let LEAN_TOKEN = "--[^\\n]*|[0-9][0-9_]*\\.[0-9]*([eE][+-]?[0-9]+)?|[0-9][0-9_]*[eE][+-]?[0-9]+|[0-9][0-9A-Za-z_]*|\\.?[\\p{L}_][\\p{L}\\p{N}_']*(\\.[\\p{L}_][\\p{L}\\p{N}_']*)*|:=|=>|\\|\\||&&|::|\\S" in
+let LEAN_TOKEN = "--[^\\n]*|[0-9][0-9_]*\\.[0-9]*([eE][+-]?[0-9]+)?|[0-9][0-9_]*[eE][+-]?[0-9]+|[0-9][0-9A-Za-z_]*|\\.?[[\\p{L}--λ]_][[\\p{L}--λ]\\p{N}_']*(\\.[[\\p{L}--λ]_][[\\p{L}--λ]\\p{N}_']*)*|:=|=>|\\|\\||&&|::|\\S" in
 let LEAN_UNSAFE = "/-|-/|\"|```|#[A-Za-z]" in
 let LEAN_COMMANDS = ["def", "theorem", "lemma", "axiom", "opaque", "instance", "structure",
   "inductive", "class", "abbrev", "example", "namespace", "end", "section", "open",
@@ -97,20 +97,23 @@ let lean_tokens = fun s =>
   std.array.filter (fun t => !(is_comment t))
     (std.array.map (fun m => m.matched) (find_tokens s)) in
 let is_blank = fun s => std.string.is_match "^\\s*$" s in
-# a word counts only if it holds a letter; the Hangul fillers are letters that
-# show nothing, so they do not count
+# a word counts only if it holds a letter
 let find_words = std.string.find_all "\\S+" in
-let has_letter = std.string.is_match "[\\p{L}--[\\x{115F}\\x{1160}\\x{3164}\\x{FFA0}]]" in
+let has_letter = std.string.is_match "\\p{L}" in
 let is_sentence = fun s =>
   std.array.length (std.array.filter (fun w => has_letter w.matched) (find_words s)) >= 2 in
 let shape_err = fun path detail => "TYPE_SHAPE: %{path}: %{detail}" in
 # Nickel drops a regex match that starts or ends inside a grapheme cluster, and
 # contains, split and find_all do the same. A test that author text holds no X
 # is therefore sound only anchored at both ends: every code point is in a class.
-# Format characters (bidi controls, zero width, tag characters) and variation
-# selectors make a page read differently from what is parsed.
+# Format characters (bidi controls, zero width, tag characters) and the other
+# default-ignorable code points (variation selectors, fillers) make a page read
+# differently from what is parsed.
 let no_format = std.string.is_match "^[^\\p{Cf}]*$" in
-let no_selector = std.string.is_match "^[^\\p{Variation_Selector}]*$" in
+let no_ignorable = std.string.is_match "^[^\\p{Default_Ignorable_Code_Point}]*$" in
+# a comment marker hides the rest of a rendered page; matched over the whole
+# string, so no grapheme boundary can drop it
+let holds_comment = std.string.is_match "(?s)^.*(<!--|%%).*$" in
 let no_line_break = std.string.is_match
   "^[^\\n\\r\\x{b}\\x{c}\\x{85}\\x{2028}\\x{2029}]*$" in
 let no_code_fence = std.string.is_match "^(?:`{0,2}[^`])*`{0,2}$" in
@@ -127,7 +130,8 @@ let shape_text = fun path v =>
   else if !(no_line_break v) || !(no_code_fence v) then
     [shape_err path "must be one line without a code fence"]
   else if !(no_format v) then [shape_err path FORMAT_CHARS]
-  else if !(no_selector v) then [shape_err path "must not hold variation selectors"]
+  else if !(no_ignorable v) then [shape_err path "must not hold invisible characters"]
+  else if holds_comment v then [shape_err path "must not hold comment markers"]
   else [] in
 # A sentence may be blank here, and `says` absent: SAYS_MISSING, reported later.
 let shape_says = fun path v =>
@@ -746,8 +750,17 @@ let lean_frozen = fun ls =>
 let lean_judge_json = fun ls =>
   let pin = if std.record.has_field "sha256" ls.corpus
     then { corpus_sha256 = ls.corpus.sha256 } else {} in
+  let names = fun xs => std.array.map (fun x => x.name) xs in
   let data = {
     spec = ls.repo_path,
+    # what the frozen module may declare; the judge refuses anything else
+    namespace = ls.namespace,
+    types = std.record.fields ls.types,
+    records = std.record.fields (opt "records" {} ls),
+    helpers = names (opt "helpers" [] ls),
+    functions = names ls.fns,
+    laws = names ls.laws,
+    examples = names (opt "examples" [] ls),
     list_max = ls.corpus.list_max,
     nat_max = opt "nat_max" 0 ls.corpus,
     cap = ls.corpus.cap,

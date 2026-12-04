@@ -1,0 +1,9 @@
+{
+  "cap": 500,
+  "corpus_sha256": "ec6da00fd4add8baa42f16f0bf9a92439761e7e8d8106089f2ba471819b801dd",
+  "expect_map": {},
+  "list_max": 0,
+  "nat_max": 0,
+  "spec": "spec/bridle_verdict.lean",
+  "unreached": {}
+}

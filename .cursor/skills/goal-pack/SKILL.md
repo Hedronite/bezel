@@ -74,9 +74,10 @@ writes nothing, and still exits the process `0` with empty stderr.
 nu lean-sync.nu <statements.lean> <spec.lean>
 ```
 
-Committed `statements.lean` is what Nickel renders for `lean_spec`: types,
-frozen helpers, and law theorem headers through the conclusion (no `:=`). The
-second path is the product spec Lean file. The script prints
+`lean-sync.nu` checks a committed `statements.lean` (types, frozen helpers and
+law theorem headers through the conclusion) against a product Lean file. The
+law no longer renders `statements.lean`, so this serves only files already
+committed, until the Lean judge replaces it. It prints
 `{ ok, command, exit, data, error }` and, unlike `materialize.nu`, exits the
 process non-zero on any refusal (`exit` 2). Callers that gate CI on `$?` must
 use this script, not the envelope alone.
@@ -111,38 +112,41 @@ include every step role and every role must be a lower-case identifier
 ## Optional `lean_spec`
 
 When `lean_spec` is null or omitted, the renderer is unchanged from packs
-without Lean. When it is set, the law validates the record, appends rubric
-rows L1–L3, a `## Lean spec` section on the SPEC, a `LEAN:` line on the GOAL
-fence, and two extra files under `foundry/<product>/lean/<slug>/`:
-`statements.lean` (theorem headers through `:=`, no proofs) and `corpus.json`
-(the manifest Nickel computed). All seven lean contract codes are reported
-together with the rest of the pack contract.
+without Lean. A spec has two parts and neither replaces the other: a sentence
+(`says`) carries meaning for a reader, and the Lean text beside it is what is
+checked. A sentence claims no more than its Lean text. A claim you want but
+cannot formalize goes under `prose_only` with a reason.
 
 ```nickel
   lean_spec = {
     repo_path = "spec/demo.lean",
     namespace = "Demo",
-    types = {
-      Mode = ["Hold", "Check"],
-      Tag = ["A", "D"],
-    },
+    types = { Tag = ["A", "D"], Row = ["Pass", "Fail", "Skip"] },
     records = {},
     fns = [
       { name = "score", args = [{ name = "xs", type = "List(Tag)" }], returns = "Row" },
     ],
-    helpers = [],
+    helpers = [
+      { name = "has_d",
+        lean = "def has_d (xs : List Tag) : Bool := xs.any (· == Tag.D)" },
+    ],
     laws = [
-      { id = "L1", name = "fail_wins", binders = [{ name = "xs", type = "List(Tag)" }],
-        says = "If any tag is D, score is Fail.",
-        lean = "theorem fail_wins (xs : List Tag) : ..." },
+      { id = "L1", name = "d_fails", says = "A list holding D scores Fail.",
+        lean = "∀ (xs : List Tag), has_d xs = true → score xs = Row.Fail" },
+    ],
+    examples = [
+      { id = "X1", name = "empty_passes", says = "The empty list scores Pass.",
+        lean = "score [] = Row.Pass" },
+    ],
+    prose_only = [
+      { id = "N1", says = "A failure is reported to a person.", why = "About the caller." },
     ],
     corpus = {
       list_max = 4,
-      nat_max = 30,
-      domains = { score = 781 },
       cap = 100000,
       out = "conformance/demo.json",
-      expect_map = { Pass = "pass" },
+      expect_map = { Pass = "pass", Fail = "fail", Skip = "skip" },
+      unreached = { score = { Skip = "No path produces Skip." } },
     },
     ties = [
       { impl = "demo-kit", repo = "org/demo", fns = ["score"], test = "tests/demo.rs" },
@@ -150,10 +154,72 @@ together with the rest of the pack contract.
   },
 ```
 
-`types` maps enum names to constructor lists, or payload sum types to records
-of field types. `helpers` may carry frozen `lean` text. `binders` replaces
-`forall` (reserved in Nickel). Every lean path must appear in some step's
-`paths`.
+Records are closed: an unknown field is `TYPE_SHAPE`.
+
+| Field | Rule |
+|---|---|
+| `types` | enum: constructor list. Payload type: record of constructor to field types. Payload constructors and fields are ordered by name |
+| `helpers` | `name` and `lean` only: every name a law or example uses that is not a function, type or Lean `Init` name. `lean` is exactly one `def` of that name, and is the only source of its signature |
+| `laws` | `id`, `name`, `says`, `lean`. `lean` is one proposition that begins with `∀` (or `forall`, which Nickel allows inside strings) and mentions at least one function under test |
+| `examples` | required. `id`, `name`, `says`, `lean`, a closed proposition that does not begin with a quantifier. Every function appears in at least one |
+| `prose_only` | optional. `id`, `says`, `why` |
+| sentences | at least two words with letters: every `says`, every `prose_only` `why` and every `unreached` reason |
+| `corpus.nat_max` | required, and at least 1, when a function argument reaches `Nat` |
+| `corpus.list_max` | at least 1 when a function argument reaches a `List` |
+| `corpus.expect_map` | optional. Result constructor to corpus string: every result constructor, each to a different string |
+| `corpus.unreached` | optional. Per function, each constructor (or `"true"` / `"false"`) that never appears, with a reason |
+| `corpus.sha256` | optional pin of the reviewed corpus. Without it the judge refuses, except when writing a first corpus for review |
+
+Lean text (laws, examples, helpers) is an allowlist: printable ASCII except
+the double quote, newline, and these symbols:
+
+```text
+∀ ∃ → ← ↔ ↦ λ ∧ ∨ ¬ ≠ ≤ ≥ ∈ ∉ ⊆ ⟨ ⟩ · × ∘
+```
+
+Everything else is refused, including tabs, carriage returns, other Unicode
+letters and subscript digits. Add a symbol to the law when one is needed. Lean
+text may also not hold block comments, code fences, `#` commands, `where`,
+`sorry`, `Float` or a decimal or exponent literal such as `0.5` or `1e5`.
+
+Sentences and other one-line texts may not hold line breaks, code fences,
+Unicode format characters or variation selectors. Paths hold only ASCII
+letters, digits and `_ . / # @ + = , : ~ -`. The checks that a law mentions a function and that
+an example is closed are early refusals from the text; the judge decides them
+from the compiled module. The name check on laws and examples is an early gate, not
+Lean's scoping: it knows a short list of `Init` names (write others qualified,
+such as `Nat.sqrt`), and the frozen module compiling is the exact check.
+
+Function, helper, type, law and example names are unique. `Law_`, `Example_`,
+`Sig_`, `Domain_` and `Unreached_` are reserved prefixes. Every lean path must
+appear in some step's `paths`.
+
+With `lean_spec` the law appends rubric rows L1 to L3, a `## Lean spec` section
+on the SPEC (each sentence with its Lean text under it, then a
+`Not machine-checked` list), a `LEAN:` line on the GOAL fence, and two files
+under `foundry/<product>/lean/<slug>/`. For `repo_path` `spec/demo.lean`:
+
+| Rendered file | Copied to | Content |
+|---|---|---|
+| `demo_frozen.lean` | `spec/demo_frozen.lean` | types, `Sig_<fn>`, helpers, `Law_<name>` and `Example_<name>`, each taking all functions in declared order |
+| `demo.judge.json` | `spec/demo.judge.json` | spec name, bounds, cap, `expect_map`, `unreached`, and `corpus_sha256` when pinned |
+
+The writer never edits either. The writer's `spec/demo.lean` imports only the
+frozen module, defines the functions in the namespace, and proves
+`theorem <name> : Law_<name> <fns>` (or `Example_<name>`). QA compares both
+rendered files with the pack render, and records agree or disagree for every
+sentence and Lean pair.
+
+### Writer rules
+
+The corpus is computed by the Lean kernel, which reduces ordinary definitions,
+including well-founded recursion. In the writer's module:
+
+- no `partial_fixpoint`, `while`, `noncomputable` or `String.contains`: the
+  kernel cannot reduce them;
+- no step-by-step recursion over large numbers;
+- prove examples over well-founded functions with `decide +kernel` or `simp`;
+  `rfl` and `decide` do not unfold them.
 
 Fixture packs under `tests/goal-pack/` exercise the contracts in CI.
 
@@ -214,14 +280,25 @@ The same monotone rule holds for the other knobs: `fence_max` may tighten
 | `PATH_UNSAFE` | a `files[]` path leaves the product, has an empty segment or `..`, the destructive `schema/<slug>/` target did not assert, or the input pack resolves inside `schema/<slug>/` |
 | `PACK_LOCKED` | `--force` targets a hub whose status is not `awaiting-approval` |
 | `NICKEL_ERROR` | Nickel rejected the pack and no coded diagnostic line exists |
-| `LAW_UNQUANTIFIED` | a `lean_spec` law has no binder |
-| `LAW_ID_DUP` | two `lean_spec` laws share an id or a name |
-| `TYPE_UNKNOWN` | a `lean_spec` arg, field, binder, or witness names an unknown type |
-| `SPEC_FLOAT` | a `lean_spec` type uses float |
+| `LAW_UNQUANTIFIED` | a `lean_spec` law does not begin with a universal quantifier |
+| `LAW_ID_DUP` | two laws, examples or prose items share an id, or two laws or two examples share a name |
+| `SAYS_MISSING` | a `says`, a `prose_only` `why` or an `unreached` reason has fewer than two words with letters |
+| `LAW_NO_FUNCTION` | a law mentions no function under test; a comment, a bound variable or a field label of that name does not count |
+| `EXAMPLE_SHAPE` | an example begins with a quantifier |
+| `HELPER_UNFROZEN` | a helper has no `lean` or is not exactly one `def` of its name, or a law or example uses a name that nothing frozen declares |
+| `EXAMPLE_MISSING` | a function appears in no example |
+| `EXPECT_MAP_PARTIAL` | `expect_map` leaves a result constructor out |
+| `EXPECT_MAP_NOT_INJECTIVE` | `expect_map` sends two constructors to one string |
+| `EXPECT_MAP_UNKNOWN` | `expect_map` names something that is not a result constructor |
+| `UNREACHED_UNKNOWN` | `unreached` names no function, or an output that function cannot return |
+| `NAME_COLLISION` | a function, helper, type, law, example, argument or constructor name is declared twice |
+| `NAME_RESERVED` | a name is a Lean keyword, a built-in type, or has a reserved prefix |
+| `TYPE_UNKNOWN` | a `lean_spec` function, helper or field names an unknown type |
+| `SPEC_FLOAT` | a `lean_spec` type or any Lean text uses float, including a decimal or exponent literal |
 | `DOMAIN_TOO_LARGE` | the `lean_spec` corpus size Nickel computes exceeds `cap` |
-| `TIE_MISSING` | `lean_spec.ties` is empty |
+| `TIE_MISSING` | `lean_spec.ties` is empty, or a tie names no function |
 | `SPEC_UNOWNED` | no step `paths` entry covers `repo_path`, `corpus.out`, or a tie's `test` file path (a `#test` suffix is stripped for ownership) |
-| `TYPE_SHAPE` | an enum or payload-sum type definition has the wrong Nickel shape |
+| `TYPE_SHAPE` | `lean_spec` is not the closed record above: a missing, unknown, removed, empty or wrongly typed field, or lean text that is not allowed |
 | `TYPE_RECURSIVE` | a user type depends on itself or a mutual cycle |
 
 Coded violations arrive as `CODE: detail` lines. A whole-pack contract reports

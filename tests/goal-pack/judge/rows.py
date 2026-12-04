@@ -804,6 +804,35 @@ add("control-writer-splits-claim-match", "broad", build=split_claim)
 add("reserved-under-splitter", "broad", ["RESERVED_NAME"],
     lambda c: (split_claim(c), in_writer(c, "private def Law_matched.match_1.splitter.extra : Nat := 0")))
 
+
+def forged_reserved(c, child, via_middle=False):
+    """A forged module renames two constants into the reserved space: the parent
+    becomes Law_changes.eq_1, a name Lean reserves for the frozen definition, and
+    the child sits under it with a reserved part of its own. The parent uses it."""
+    middle = "def middle : Nat := evilChild\n\n" if via_middle else ""
+    target = "middle" if via_middle else "evilChild"
+    evil = sub(c["writer"], "end Tiny\n",
+               f"def evilChild : Nat := 0\n\n{middle}theorem evilParent : {target} = 0 := rfl\n\nend Tiny\n")
+    forge(c, evil=evil, edit=f"""  let parent := `Tiny.Law_changes.eq_1
+  let ren : Name → Name := fun n =>
+    if n == `Tiny.evilParent then parent
+    else if n == `Tiny.evilChild then parent.str "{child}" else n
+  let fix : Expr → Expr := fun e => e.replace fun x => match x with
+    | .const n ls => some (.const (ren n) ls)
+    | _ => none
+  let m := {{ m with
+    constNames := m.constNames.map ren
+    constants := m.constants.map fun ci => match ci with
+      | .defnInfo v => .defnInfo {{ v with name := ren v.name, type := fix v.type, value := fix v.value }}
+      | .thmInfo v => .thmInfo {{ v with name := ren v.name, type := fix v.type, value := fix v.value }}
+      | _ => ci }}""")
+
+
+add("forged-reserved-parent-own-child", "tiny", ["RESERVED_NAME"],
+    lambda c: forged_reserved(c, "Sig_evil"))
+add("forged-reserved-parent-own-child-via-middle", "tiny", ["RESERVED_NAME"],
+    lambda c: forged_reserved(c, "Law_evil", via_middle=True))
+
 # ---- code that would run, or leave files, during the build
 
 add("shadow-oleans-in-outdir", "tiny", ["EXTRA_OUTPUT"], lambda c: in_writer(c, """#eval show IO Unit from do
@@ -1385,6 +1414,9 @@ SWEEP = [
         'isReservedName named n || (lastStr n).startsWith "eq_" || under n.getPrefix', "writer-eq-1-underscore"),
     off("a splitter's helpers are the ones it uses", J, "&& reaches writer.get? writer.contains p n", "",
         "reserved-under-splitter"),
+    off("the reserved part is the parent's", J,
+        "&& ((components p n).map fun rest => !(rest.any fun s => reservedPrefixes.any fun pre => s.startsWith pre)).getD false",
+        "", "forged-reserved-parent-own-child"),
     off("kernel replay", J, "base.toKernelEnv.replay new",
         "pure (new.fold (init := base.toKernelEnv) fun e _ ci => match ci with "
         "| .thmInfo v => (e.addDeclWithoutChecking (.thmDecl v)).toOption.getD e "

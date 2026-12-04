@@ -477,7 +477,8 @@ def withMatchers (base : Environment) (idx : ModuleIdx) : Environment :=
 
 /-- Lean proves equation lemmas and splitters for a frozen definition in
 whichever module first needs them, and reserves those names. A splitter's own
-private helpers sit under it and are used by it. -/
+private helpers sit under it, are used by it, and add no reserved prefix of
+their own. -/
 def isLeanMade (named : Environment) (writer : Std.HashMap Name ConstantInfo) (n : Name) : Bool :=
   isReservedName named n || under n.getPrefix
 where
@@ -485,7 +486,8 @@ where
     | .anonymous => false
     | p@(.str q _) | p@(.num q _) =>
       (writer.contains p && isReservedName named p
-        && reaches writer.get? writer.contains p n) || under q
+        && reaches writer.get? writer.contains p n
+        && ((components p n).map fun rest => !(rest.any fun s => reservedPrefixes.any fun pre => s.startsWith pre)).getD false) || under q
 
 /-- Read and check the writer module; returns its constants, or none. -/
 def readWriter (base : Environment) (idx : ModuleIdx) (path : System.FilePath) (frozen : Name) :

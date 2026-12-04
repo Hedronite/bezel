@@ -1797,6 +1797,8 @@ example-missing|EXAMPLE_MISSING|function 'active' appears in no example
 says-missing|SAYS_MISSING|P1 has no sentence
 says-period|SAYS_MISSING|P1 has no sentence
 says-zero-width|SAYS_MISSING|P1 has no sentence
+why-period|SAYS_MISSING|N1 why has no sentence
+unreached-reason-period|SAYS_MISSING|unreached combine.Idle has no sentence
 law-no-function|LAW_NO_FUNCTION|law P1 mentions no function
 law-function-in-comment|LAW_NO_FUNCTION|law P1 mentions no function
 law-function-as-field-label|LAW_NO_FUNCTION|law S1 mentions no function

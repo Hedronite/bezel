@@ -107,7 +107,7 @@ let shape_text = fun path v =>
   else if std.string.contains "\n" v || std.string.contains "\r" v || std.string.contains "```" v then
     [shape_err path "must be one line without a code fence"]
   else [] in
-# `says` may be absent or blank here: that is SAYS_MISSING, reported later.
+# A sentence may be blank here, and `says` absent: SAYS_MISSING, reported later.
 let shape_says = fun path v =>
   if std.typeof v == 'String && is_blank v then [] else shape_text path v in
 let shape_match = fun regex what path v =>
@@ -199,7 +199,7 @@ let shape_example = fun path v =>
         if std.typeof x == 'String && is_blank x then [shape_err p "must not be empty"]
         else shape_lean_text p x } v in
 let shape_prose = fun path v =>
-  shape_obj path ["id", "why"] {} { id = shape_id, says = shape_says, why = shape_text } v in
+  shape_obj path ["id", "why"] {} { id = shape_id, says = shape_says, why = shape_says } v in
 let shape_corpus = fun path v =>
   shape_obj path ["list_max", "cap", "out"]
     { domains = "removed field: it had no meaning" }
@@ -209,7 +209,7 @@ let shape_corpus = fun path v =>
       cap = shape_int 1 1000000000,
       out = shape_json_path,
       expect_map = shape_map 0 shape_text,
-      unreached = shape_map 0 (shape_map 1 shape_text),
+      unreached = shape_map 0 (shape_map 1 shape_says),
       sha256 = shape_sha256,
     } v in
 let shape_tie = fun path v =>
@@ -586,8 +586,16 @@ let lean_violations = fun ls steps =>
   let cls = std.array.map (classify_expr type_defs record_defs) exprs in
   let unquant = std.array.map (fun l => l.id) (std.array.filter (fun l =>
     !(std.string.is_match "^\\s*(∀|forall($|[\\s({\\[⦃]))" l.lean)) ls.laws) in
-  let silent = std.array.map (fun x => x.id) (std.array.filter (fun x =>
-    !(std.record.has_field "says" x) || !(is_sentence x.says)) (ls.laws @ examples @ prose)) in
+  let unreached = opt "unreached" {} corpus in
+  let silent =
+    std.array.map (fun x => x.id) (std.array.filter (fun x =>
+      !(std.record.has_field "says" x) || !(is_sentence x.says)) (ls.laws @ examples @ prose))
+    @ std.array.map (fun p => "%{p.id} why") (std.array.filter (fun p => !(is_sentence p.why)) prose)
+    @ std.array.flat_map (fun f =>
+        let reasons = std.record.get f unreached in
+        std.array.map (fun tag => "unreached %{f}.%{tag}")
+          (std.array.filter (fun tag => !(is_sentence (std.record.get tag reasons)))
+            (std.record.fields reasons))) (std.record.fields unreached) in
   let claim_words = fun c =>
     let words = lean_tokens c.lean in
     { id = c.id, toks = words, binders = lean_binders words } in

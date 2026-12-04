@@ -51,36 +51,55 @@ let field_type_strings = fun types records name =>
     else if std.typeof def == 'Record then
       std.array.flat_map (fun ctor =>
         let v = ctor.value in
-        if std.typeof v == 'Record then std.array.map (fun f => f.value) (std.record.to_array v)
+        if std.typeof v == 'Record then
+          std.array.filter (fun x => std.typeof x == 'String)
+            (std.array.map (fun f => f.value) (std.record.to_array v))
         else []) (std.record.to_array def)
     else []
   else if std.record.has_field name records then
-    std.array.map (fun fname =>
-      std.record.get fname (std.record.get name records)) (std.record.fields (std.record.get name records))
+    std.array.filter (fun x => std.typeof x == 'String)
+      (std.array.map (fun fname =>
+        std.record.get fname (std.record.get name records)) (std.record.fields (std.record.get name records)))
   else [] in
 let strings_only = fun arr =>
   std.array.length (std.array.filter (fun c => (std.typeof c == 'String)) arr) == std.array.length arr in
 let type_shape_error = fun name def =>
   if std.typeof def == 'Array then
-    if strings_only def then null else "TYPE_SHAPE: enum type %{name} constructors must be strings"
+    if std.array.length def == 0 then "TYPE_SHAPE: enum type %{name} has no constructors"
+    else if strings_only def then null
+    else "TYPE_SHAPE: enum type %{name} constructors must be strings"
   else if std.typeof def == 'Record then
-    let bad = std.array.filter (fun e =>
-      let v = e.value in
-      if std.typeof v == 'Record then
-        let fields = std.record.to_array v in
-        if fields == [] then false
-        else !(strings_only (std.array.map (fun f => f.value) fields))
-      else true) (std.record.to_array def) in
-    if bad == [] then null else "TYPE_SHAPE: payload type %{name} has an invalid constructor field"
+    if std.array.length (std.record.to_array def) == 0 then
+      "TYPE_SHAPE: payload type %{name} has no constructors"
+    else
+      let bad = std.array.filter (fun e =>
+        let v = e.value in
+        if std.typeof v == 'Record then
+          let fields = std.record.to_array v in
+          if fields == [] then false
+          else !(strings_only (std.array.map (fun f => f.value) fields))
+        else true) (std.record.to_array def) in
+      if bad == [] then null else "TYPE_SHAPE: payload type %{name} has an invalid constructor field"
   else "TYPE_SHAPE: type %{name} must be an enum array or a payload record" in
+let record_shape_error = fun name def =>
+  if std.typeof def != 'Record then "TYPE_SHAPE: record %{name} must be a field map"
+  else if std.record.fields def == [] then "TYPE_SHAPE: record %{name} has no fields"
+  else if strings_only (std.array.map (fun e => e.value) (std.record.to_array def)) then null
+  else "TYPE_SHAPE: record %{name} field types must be strings" in
 let all_shape_errors = fun type_defs record_defs =>
   std.array.flat_map (fun name =>
     present [type_shape_error name (std.record.get name type_defs)]) (std.record.fields type_defs)
   @ std.array.flat_map (fun name =>
-      present [type_shape_error name (std.record.get name record_defs)]) (std.record.fields record_defs) in
+      present [record_shape_error name (std.record.get name record_defs)]) (std.record.fields record_defs) in
+let rec user_type_names_in = fun types records t =>
+  if std.typeof t != 'String then []
+  else if list_inner t != null then user_type_names_in types records (list_inner t)
+  else if is_builtin_type t then []
+  else if type_known types records t then [t]
+  else [] in
 let direct_user_deps = fun types records name =>
-  std.array.filter (fun d => !is_builtin_type d && type_known types records d)
-    (field_type_strings types records name) in
+  uniq (std.array.flat_map (fun ty => user_type_names_in types records ty)
+    (field_type_strings types records name)) in
 let rec type_reaches = fun types records current goal visited =>
   if current == goal && std.array.length visited > 0 then true
   else if std.array.elem current visited then false
@@ -90,14 +109,17 @@ let rec type_reaches = fun types records current goal visited =>
 let cyclic_type_names = fun types records =>
   std.array.filter (fun n => type_reaches types records n n []) (
     std.record.fields types @ std.record.fields records) in
-let rec type_size = fun types records list_max nat_max name =>
-  if has_float name then 0
+let rec type_size_visit = fun types records list_max nat_max name visiting =>
+  if std.typeof name != 'String then 0
+  else if !is_builtin_type name && type_known types records name && std.array.elem name visiting then 0
+  else if has_float name then 0
   else if list_inner name != null then
-    lists (type_size types records list_max nat_max (list_inner name)) list_max
+    lists (type_size_visit types records list_max nat_max (list_inner name) visiting) list_max
   else if name == "Nat" then nat_max + 1
   else if name == "Bool" then 2
   else if !type_known types records name then 0
   else if std.record.has_field name types then
+    let visit1 = visiting @ [name] in
     let def = std.record.get name types in
     if std.typeof def == 'Array then std.array.length def
     else if std.typeof def == 'Record then
@@ -106,15 +128,19 @@ let rec type_size = fun types records list_max nat_max name =>
         if std.typeof v == 'Record && std.array.length (std.record.fields v) == 0 then acc + 1
         else if std.typeof v == 'Record then
           acc + std.array.fold_left (fun inner entry =>
-            inner * type_size types records list_max nat_max entry.value) 1 (std.record.to_array v)
+            inner * type_size_visit types records list_max nat_max entry.value visit1) 1
+            (std.record.to_array v)
         else acc) 0 (std.record.to_array def)
     else 0
   else if std.record.has_field name records then
+    let visit1 = visiting @ [name] in
     std.array.fold_left (fun acc ft =>
-      acc * type_size types records list_max nat_max ft) 1
+      acc * type_size_visit types records list_max nat_max ft visit1) 1
       (std.array.map (fun fname =>
         std.record.get fname (std.record.get name records)) (std.record.fields (std.record.get name records)))
   else 0 in
+let type_size = fun types records list_max nat_max name =>
+  type_size_visit types records list_max nat_max name [] in
 let arg_types = fun args => std.array.map (fun a => a.type) args in
 let fn_domain = fun types records corpus fn =>
   let lm = corpus.list_max in
@@ -134,7 +160,8 @@ let path_owned = fun steps target =>
       paths_collide p target || paths_collide pb target || paths_collide p base
         || paths_collide pb base) s.paths) steps in
 let rec classify_expr = fun types records t =>
-  if has_float t then 'float
+  if std.typeof t != 'String then 'unknown
+  else if has_float t then 'float
   else if list_inner t != null then classify_expr types records (list_inner t)
   else if is_builtin_type t then 'ok
   else if !type_known types records t then 'unknown
@@ -168,7 +195,7 @@ let lean_violations = fun ls steps =>
     std.array.length (std.array.filter (fun x => x == n) law_names) > 1) law_names) in
   let unquant = std.array.map (fun l => l.id) (std.array.filter (fun l =>
     std.array.length l.binders == 0) ls.laws) in
-  let total = if cyclic == [] then corpus_total ls else 0 in
+  let total = if cyclic == [] && shape_vs == [] then corpus_total ls else 0 in
   let cap = corpus.cap in
   let tie_vs = if std.array.length ls.ties == 0 then ["TIE_MISSING: lean_spec ties is empty"] else [] in
   let unowned = present [
@@ -212,6 +239,9 @@ let type_spec_line = fun name def =>
       else e.field) (std.record.to_array def) in
     "- `%{name}`: %{join ", " ctors}"
   else "- `%{name}`" in
+let record_spec_line = fun name def =>
+  let ps = std.array.map (fun e => "%{e.field}: %{e.value}") (std.record.to_array def) in
+  "- `%{name}` record: %{join ", " ps}" in
 let lean_spec_section = fun ls =>
   let total = corpus_total ls in
   let records = if std.record.has_field "records" ls then ls.records else {} in
@@ -234,7 +264,7 @@ let lean_spec_section = fun ls =>
   ]
   @ type_lines
   @ (if std.record.fields records == [] then [] else ["", "### Records"]
-     @ std.array.map (fun n => type_spec_line n (std.record.get n records)) (std.record.fields records))
+     @ std.array.map (fun n => record_spec_line n (std.record.get n records)) (std.record.fields records))
   @ (if helper_lines == [] then [] else ["", "### Frozen helpers"] @ helper_lines)
   @ ["", "### Functions"]
   @ std.array.map (fun fn =>

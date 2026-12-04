@@ -1647,9 +1647,32 @@ fi
 gp_lean_neg() {
   local name=$1 pack=$2 code=$3
   local v="$work/gp-lean-neg-$name"
+  local timeout_s=${GP_LEAN_NEG_TIMEOUT:-20}
   rm -rf "$v"
   mkdir -p "$v"
-  run "$work/out" "$skills/goal-pack/materialize.nu" "$pack" --vault "$v"
+  : >"$work/out.err"
+  set +e
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "$timeout_s"s "$nu" --no-config-file "$skills/goal-pack/materialize.nu" "$pack" --vault "$v" \
+      >"$work/out" 2>"$work/out.err"
+    local rc=$?
+  else
+    perl -e "alarm shift; exec @ARGV" "$timeout_s" "$nu" --no-config-file "$skills/goal-pack/materialize.nu" \
+      "$pack" --vault "$v" >"$work/out" 2>"$work/out.err"
+    local rc=$?
+  fi
+  set -e
+  if [[ $rc -eq 124 ]]; then
+    fail "lean negative $name timed out after ${timeout_s}s (likely hang)"
+  fi
+  if [[ $rc -ne 0 && ! -s "$work/out" ]]; then
+    cat "$work/out.err" >&2
+    fail "lean negative $name materialize failed ($rc)"
+  fi
+  if [[ -s "$work/out.err" ]]; then
+    cat "$work/out.err" >&2
+    fail "lean negative $name stderr not empty"
+  fi
   gp_check "lean-neg-$name" "$work/out" 2 "$code"
   [[ -z "$(find "$v" -type f -print -quit 2>/dev/null)" ]] \
     || fail "lean negative $name wrote files under $v"
@@ -1727,11 +1750,64 @@ for row in \
   "spec-unowned:SPEC_UNOWNED" \
   "payload-float-field:SPEC_FLOAT" \
   "type-shape:TYPE_SHAPE" \
-  "type-recursive:TYPE_RECURSIVE"
+  "type-recursive:TYPE_RECURSIVE" \
+  "list-cycle-self:TYPE_RECURSIVE" \
+  "list-cycle-mutual:TYPE_RECURSIVE" \
+  "field-number-payload:TYPE_SHAPE" \
+  "field-number-record:TYPE_SHAPE" \
+  "empty-enum:TYPE_SHAPE" \
+  "empty-payload:TYPE_SHAPE" \
+  "empty-record:TYPE_SHAPE"
 do
   dir=${row%%:*}
   code=${row##*:}
   gp_lean_neg "$dir" "$gp_repo/negative/$dir/pack.ncl" "$code"
 done
+
+if ! "$nickel" export --format json "$gp_repo/positive/record-valid/pack.ncl" >"$work/out" 2>"$work/out.err"; then
+  cat "$work/out.err" >&2
+  fail "record-valid nickel export failed"
+fi
+python3 - "$work/out" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+corpus = [f for f in doc["files"] if f["path"].endswith("corpus.json")]
+if len(corpus) != 1:
+    raise SystemExit(f"record-valid: expected one corpus.json, got {len(corpus)}")
+total = json.loads(corpus[0]["content"])["total"]
+if total != 31:
+    raise SystemExit(f"record-valid: total {total} != 31")
+stmt = spec = None
+for f in doc["files"]:
+    if f["path"].endswith("lean/record-valid/statements.lean"):
+        stmt = f["content"]
+    if f["path"].endswith("SPEC-record-valid.md"):
+        spec = f["content"]
+if stmt is None or "structure Row where" not in stmt or "  n : Nat" not in stmt:
+    raise SystemExit(f"missing Row structure in statements:\n{stmt!r}")
+if spec is None or "### Records" not in spec or "`Row` record: n: Nat" not in spec:
+    raise SystemExit(f"missing Records in SPEC:\n{spec!r}")
+PY
+
+if ! "$nickel" export --format json "$gp_repo/positive/record-valid/pack.ncl" >"$work/record-nat.json" 2>"$work/out.err" \
+  || ! "$nickel" export --format json "$gp_repo/positive/record-field-bool/pack.ncl" >"$work/record-bool.json" 2>"$work/out.err"
+then
+  cat "$work/out.err" >&2
+  fail "record field-type compare export failed"
+fi
+python3 - "$work/record-nat.json" "$work/record-bool.json" <<'PY'
+import json, sys
+def row_line(doc):
+    for f in doc["files"]:
+        if f["path"].endswith("statements.lean"):
+            for line in f["content"].splitlines():
+                if line.strip().startswith("n :"):
+                    return line
+    raise SystemExit("no n field line")
+nat = row_line(json.load(open(sys.argv[1], encoding="utf-8")))
+bool_ = row_line(json.load(open(sys.argv[2], encoding="utf-8")))
+if nat == bool_ or "Nat" not in nat or "Bool" not in bool_:
+    raise SystemExit(f"record field types did not differ: {nat!r} vs {bool_!r}")
+PY
 
 echo "check-skill-cli: ok"

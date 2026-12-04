@@ -1132,7 +1132,8 @@ def _(c):
 
 # ---- corpus ownership (R4)
 
-add("corpus-missing", "tiny", ["CORPUS_MISSING"], lambda c: c.update(corpus=None))
+add("corpus-missing", "tiny", ["CORPUS_MISSING"], lambda c: c.update(corpus=None),
+    log="generate a first corpus with --write")
 add("corpus-one-byte", "tiny", ["CORPUS_DRIFT"], lambda c: c.update(corpus=c["corpus"].rstrip("\n")))
 add("corpus-unpinned", "tiny", ["CORPUS_UNPINNED"], lambda c: c["data"].pop("corpus_sha256"))
 add("corpus-wrong-pin", "tiny", ["CORPUS_PIN_MISMATCH"], lambda c: set_data(c, corpus_sha256="0" * 64))
@@ -1201,6 +1202,49 @@ theorem changes : Law_changes next := by
 theorem red : Example_red next := by
   unfold Example_red; decide +kernel
 """)
+
+
+# ---- the example proof forms the skill gives, as it writes them
+
+
+def proved(c, name, prop, proof):
+    claim(c, "examples", name, prop, proof.replace("<name>", name))
+
+
+UNFOLD_KERNEL = "by\n  unfold Example_<name>\n  decide +kernel"
+RED_GREEN, RED_NOT_RED = "next Light.Red = Light.Green", "next Light.Red ≠ Light.Red"
+
+
+@row("control-skill-proof-forms-structural", "tiny")
+def _(c):
+    proved(c, "kernel_eq", RED_GREEN, UNFOLD_KERNEL)
+    proved(c, "kernel_ne", RED_NOT_RED, UNFOLD_KERNEL)
+    proved(c, "simp_eq", RED_GREEN, "by\n  unfold Example_<name>\n  simp [next]")
+    proved(c, "simp_ne", RED_NOT_RED, "by\n  unfold Example_<name>\n  simp [next]")
+    proved(c, "decide_eq", RED_GREEN, "by\n  unfold Example_<name>\n  decide")
+    proved(c, "decide_ne", RED_NOT_RED, "by\n  unfold Example_<name>\n  decide")
+    proved(c, "rfl_eq", RED_GREEN, "by exact rfl")
+
+
+@row("control-skill-proof-forms-well-founded", "tiny")
+def _(c):
+    bare(c, """def spin (n : Nat) (l : Light) : Light :=
+  if h : n < 2 then other l else spin (n / 2) l
+termination_by n
+
+def next (l : Light) : Light := spin 5 l
+
+theorem changes : Law_changes next := by
+  have same : ∀ l, next l = other l := fun l => by simp [next, spin]
+  intro l; rw [same]; cases l <;> simp [other]
+
+theorem red : Example_red next := by
+  unfold Example_red
+  decide +kernel
+""")
+    proved(c, "kernel_ne", RED_NOT_RED, UNFOLD_KERNEL)
+    proved(c, "simp_eq", RED_GREEN, "by\n  unfold Example_<name>\n  simp [next, spin, other]")
+    proved(c, "simp_ne", RED_NOT_RED, "by\n  unfold Example_<name>\n  simp [next, spin, other]")
 
 
 # ---- the wrapper's own steps, with a stand-in `lean` that misbehaves on purpose

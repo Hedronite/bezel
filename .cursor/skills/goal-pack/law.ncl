@@ -850,12 +850,24 @@ let lean_rubric_rows = [
   { id = "L2", pass = "the committed corpus equals the regenerated one", fail = "corpus drift or manifest mismatch" },
   { id = "L3", pass = "every tie runs the full corpus with zero skips", fail = "a tie skips cases or is missing" },
 ] in
-let lean_fence_extra = fun ls =>
-  if std.typeof ls != 'Record || !(std.record.has_field "repo_path" ls)
-    || shape_repo_path "lean_spec.repo_path" ls.repo_path != [] then
+let lean_has_repo_path = fun ls =>
+  std.typeof ls == 'Record && std.record.has_field "repo_path" ls
+    && shape_repo_path "lean_spec.repo_path" ls.repo_path == [] in
+# The judge trusts the committed frozen module and data file, so a writer who
+# edits them with the corpus passes it. Only this comparison catches that. A
+# first corpus exists after the pack is locked, so its pin may be added by hand,
+# and only with the approval its review records.
+let lean_render_match = fun product slug ls =>
+  let dir = lean_dir ls.repo_path in
+  "the committed %{dir}%{lean_frozen_name ls} is byte-identical to its render; the committed %{dir}%{lean_judge_name ls} is byte-identical to its render, except that where the render has no corpus_sha256 the committed file may add that one entry, equal to the hash approved in the recorded first-corpus review (renders: foundry/%{product}/lean/%{slug}/; review note: foundry/%{product}/evidence/%{slug}/)" in
+let LEAN_RENDER_FAIL = "a pin that differs from a rendered pin, any other difference, or no recorded approval" in
+let lean_render_row = fun product slug ls =>
+  { id = "L4", pass = lean_render_match product slug ls, fail = LEAN_RENDER_FAIL } in
+let lean_fence_extra = fun product slug ls =>
+  if !(lean_has_repo_path ls) then
     "LEAN: lean_spec shape invalid; fix TYPE_SHAPE before export."
   else
-    "LEAN: judge passes %{ls.repo_path} with %{lean_frozen_name ls}; corpus matches its pin; ties green." in
+    "LEAN: judge passes %{ls.repo_path} with %{lean_frozen_name ls}; corpus matches its pin; ties green; %{lean_render_match product slug ls}. Fails: %{LEAN_RENDER_FAIL}." in
 
 # ---------- field contracts (survive every merge, any priority) ----------
 let FenceCap = std.contract.custom (fun _label v =>
@@ -1092,7 +1104,7 @@ let PackValid = std.contract.custom (fun _label v =>
       "MERGE: %{merge_rule}.",
       "FORBIDDEN: %{join "; " forbidden_all}.",
     ] in
-    let tail = if lean_spec != null then ["", lean_fence_extra lean_spec] else [] in
+    let tail = if lean_spec != null then ["", lean_fence_extra product slug lean_spec] else [] in
     join "\n" (core @ tail),
 
   fence_text = fence_text_for facts,
@@ -1124,7 +1136,9 @@ let PackValid = std.contract.custom (fun _label v =>
     @ std.array.map (fun r => "| %{r.id} | %{r.pass} | %{r.fail} |") standing),
   rubric_body = if lean_spec == null then rubric_body_base else
     rubric_body_base ++ "\n" ++ join "\n" (std.array.map (fun r =>
-      "| %{r.id} | %{r.pass} | %{r.fail} |") lean_rubric_rows),
+      "| %{r.id} | %{r.pass} | %{r.fail} |")
+      (lean_rubric_rows
+        @ (if lean_has_repo_path lean_spec then [lean_render_row product slug lean_spec] else []))),
 
   wiki_vals = {
       hub = link wl.hub, review = link wl.review, spec = link wl.spec, checklist = link wl.checklist,

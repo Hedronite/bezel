@@ -205,7 +205,7 @@ def main [
   if $res.exit_code == 127 {
     # A missing binary is the envelope, never a crash or a non-zero exit.
     let why = ($res.stderr | str trim)
-    fail "materialize" 127 (if $why == "" { "failed to invoke nickel" } else { $why })
+    fail "materialize" 127 $"failed to invoke nickel at '($nk)': ($why)"
     return
   }
 

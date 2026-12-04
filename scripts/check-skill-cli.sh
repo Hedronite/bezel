@@ -1869,10 +1869,24 @@ for f in doc["files"]:
 raise SystemExit("bridle export missing statements.lean")
 PY
 
+nickel export "$gp_repo/payload/pack.ncl" >"$work/payload-export.json"
+python3 - "$work/payload-export.json" "$payload_stmt" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+for f in doc["files"]:
+    if f["path"].endswith("lean/payload/statements.lean"):
+        open(sys.argv[2], encoding="utf-8").read() == f["content"] or sys.exit(
+            "payload statements.lean drift from payload fixture render")
+        sys.exit(0)
+raise SystemExit("payload export missing statements.lean")
+PY
+
 run_lean_sync "$work/out" 0 "$bridle_stmt" "$bridle_spec"
 run_lean_sync "$work/out" 0 "$payload_stmt" "$payload_spec"
 
 bash "$gp_repo/lean-sync/run-lean-sync-plants.sh" \
   || fail "lean-sync plants failed"
+bash "$gp_repo/lean-sync/run-r4-cases.sh" \
+  || fail "lean-sync R4 cases failed"
 
 echo "check-skill-cli: ok"

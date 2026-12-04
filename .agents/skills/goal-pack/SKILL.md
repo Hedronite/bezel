@@ -97,6 +97,55 @@ may not claim the same path or a path prefix of another's. `roles` must
 include every step role and every role must be a lower-case identifier
 (`[a-z0-9][a-z0-9-]{0,63}`).
 
+## Optional `lean_spec`
+
+When `lean_spec` is null or omitted, the renderer is unchanged from packs
+without Lean. When it is set, the law validates the record, appends rubric
+rows L1–L3, a `## Lean spec` section on the SPEC, a `LEAN:` line on the GOAL
+fence, and two extra files under `foundry/<product>/lean/<slug>/`:
+`statements.lean` (theorem headers through `:=`, no proofs) and `corpus.json`
+(the manifest Nickel computed). All seven lean contract codes are reported
+together with the rest of the pack contract.
+
+```nickel
+  lean_spec = {
+    repo_path = "spec/demo.lean",
+    namespace = "Demo",
+    types = {
+      Mode = ["Hold", "Check"],
+      Tag = ["A", "D"],
+    },
+    records = {},
+    fns = [
+      { name = "score", args = [{ name = "xs", type = "List(Tag)" }], returns = "Row" },
+    ],
+    helpers = [],
+    laws = [
+      { id = "L1", name = "fail_wins", binders = [{ name = "xs", type = "List(Tag)" }],
+        says = "If any tag is D, score is Fail.",
+        lean = "theorem fail_wins (xs : List Tag) : ..." },
+    ],
+    corpus = {
+      list_max = 4,
+      nat_max = 30,
+      domains = { score = 781 },
+      cap = 100000,
+      out = "conformance/demo.json",
+      expect_map = { Pass = "pass" },
+    },
+    ties = [
+      { impl = "demo-kit", repo = "org/demo", fns = ["score"], test = "tests/demo.rs" },
+    ],
+  },
+```
+
+`types` maps enum names to constructor lists, or payload sum types to records
+of field types. `helpers` may carry frozen `lean` text. `binders` replaces
+`forall` (reserved in Nickel). Every lean path must appear in some step's
+`paths`.
+
+Fixture packs under `tests/goal-pack/` exercise the contracts in CI.
+
 ## Overlay model (Tier 2)
 
 An org overlay is plain data plus, where it sets a rule, a floor contract:
@@ -154,6 +203,13 @@ The same monotone rule holds for the other knobs: `fence_max` may tighten
 | `PATH_UNSAFE` | a `files[]` path leaves the product, has an empty segment or `..`, the destructive `schema/<slug>/` target did not assert, or the input pack resolves inside `schema/<slug>/` |
 | `PACK_LOCKED` | `--force` targets a hub whose status is not `awaiting-approval` |
 | `NICKEL_ERROR` | Nickel rejected the pack and no coded diagnostic line exists |
+| `LAW_UNQUANTIFIED` | a `lean_spec` law has no binder |
+| `LAW_ID_DUP` | two `lean_spec` laws share an id or a name |
+| `TYPE_UNKNOWN` | a `lean_spec` arg, field, binder, or witness names an unknown type |
+| `SPEC_FLOAT` | a `lean_spec` type uses float |
+| `DOMAIN_TOO_LARGE` | the `lean_spec` corpus size Nickel computes exceeds `cap` |
+| `TIE_MISSING` | `lean_spec.ties` is empty |
+| `SPEC_UNOWNED` | no step `paths` entry covers `repo_path`, `corpus.out`, or a tie's `test` |
 
 Coded violations arrive as `CODE: detail` lines. A whole-pack contract reports
 every violation at once (`PACK_INVALID: N violation(s)` with one entry per

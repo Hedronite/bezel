@@ -22,6 +22,153 @@ let uniq = fun arr =>
   std.array.fold_left (fun acc x => if std.array.elem x acc then acc else acc @ [x]) [] arr in
 let present = std.array.filter (fun x => x != null) in
 
+# ---------- lean_spec helpers (optional intent field) ----------
+let pow = fun base exp =>
+  std.array.fold_left (fun acc _ => acc * base) 1 (std.array.replicate exp 0) in
+let lists = fun k n =>
+  std.array.fold_left (fun acc i => acc + pow k i) 0 (std.array.range 0 (n + 1)) in
+let list_inner = fun t =>
+  if std.string.is_match "^List\\(.+\\)$" t then
+    std.string.substring 5 (len t - 1) t
+  else null in
+let is_builtin_type = fun t => std.array.elem t ["Nat", "Bool"] in
+let has_float = fun t =>
+  std.string.contains "F32" t || std.string.contains "Float" t || std.string.contains "float" t in
+let type_known = fun types records name =>
+  is_builtin_type name || std.record.has_field name types || std.record.has_field name records in
+let rec type_size = fun types records list_max nat_max name =>
+  if has_float name then 0
+  else if list_inner name != null then
+    lists (type_size types records list_max nat_max (list_inner name)) list_max
+  else if name == "Nat" then nat_max + 1
+  else if name == "Bool" then 2
+  else if !type_known types records name then 0
+  else if std.record.has_field name types then
+    let def = std.record.get name types in
+    if std.typeof def == 'Array then std.array.length def
+    else if std.typeof def == 'Record then
+      std.array.fold_left (fun acc entry =>
+        let v = entry.value in
+        if std.typeof v == 'Record && std.array.length (std.record.fields v) == 0 then acc + 1
+        else if std.typeof v == 'Record then
+          acc + std.array.fold_left (fun inner entry =>
+            inner * type_size types records list_max nat_max entry.value) 1 (std.record.to_array v)
+        else acc) 0 (std.record.to_array def)
+    else 0
+  else if std.record.has_field name records then
+    std.array.fold_left (fun acc ft =>
+      acc * type_size types records list_max nat_max ft) 1 (std.record.fields (std.record.get name records))
+  else 0 in
+let arg_types = fun args => std.array.map (fun a => a.type) args in
+let fn_domain = fun types records corpus fn =>
+  let lm = corpus.list_max in
+  let nm = if std.record.has_field "nat_max" corpus then corpus.nat_max else 0 in
+  std.array.fold_left (fun acc arg =>
+    acc * type_size types records lm nm arg.type) 1 fn.args in
+let corpus_total = fun ls =>
+  let types = ls.types in
+  let records = if std.record.has_field "records" ls then ls.records else {} in
+  std.array.fold_left (fun acc fn =>
+    acc + fn_domain types records ls.corpus fn) 0 ls.fns in
+let path_owned = fun steps target =>
+  std.array.any (fun s =>
+    std.array.any (fun p => paths_collide p target) s.paths) steps in
+let collect_type_names = fun names =>
+  std.array.fold_left (fun acc n => if std.array.elem n acc then acc else acc @ [n]) [] names in
+let rec classify_type = fun types records t =>
+  if has_float t then 'float
+  else if list_inner t != null then classify_type types records (list_inner t)
+  else if is_builtin_type t then 'ok
+  else if type_known types records t then 'ok
+  else 'unknown in
+let lean_violations = fun ls steps =>
+  if ls == null then [] else
+  let types = ls.types in
+  let records = if std.record.has_field "records" ls then ls.records else {} in
+  let corpus = ls.corpus in
+  let type_names = collect_type_names (
+    std.array.flat_map (fun fn => arg_types fn.args @ [fn.returns]) ls.fns
+    @ std.array.flat_map (fun l =>
+        std.array.map (fun b => b.type) l.binders
+        @ (if std.record.has_field "exists" l then std.array.map (fun b => b.type) l.exists else [])) ls.laws
+    @ (if std.record.has_field "helpers" ls then
+        std.array.flat_map (fun h => arg_types h.args @ [h.returns]) ls.helpers else [])
+  ) in
+  let cls = std.array.map (classify_type types records) type_names in
+  let law_ids = std.array.map (fun l => l.id) ls.laws in
+  let law_names = std.array.map (fun l => l.name) ls.laws in
+  let dup_ids = uniq (std.array.filter (fun i =>
+    std.array.length (std.array.filter (fun j => j == i) law_ids) > 1) law_ids) in
+  let dup_names = uniq (std.array.filter (fun n =>
+    std.array.length (std.array.filter (fun x => x == n) law_names) > 1) law_names) in
+  let unquant = std.array.map (fun l => l.id) (std.array.filter (fun l =>
+    std.array.length l.binders == 0) ls.laws) in
+  let total = corpus_total ls in
+  let cap = corpus.cap in
+  let tie_vs = if std.array.length ls.ties == 0 then ["TIE_MISSING: lean_spec ties is empty"] else [] in
+  let unowned = present [
+    (if path_owned steps ls.repo_path then null else "SPEC_UNOWNED: no step path covers repo_path %{ls.repo_path}"),
+    (if path_owned steps corpus.out then null else "SPEC_UNOWNED: no step path covers corpus.out %{corpus.out}"),
+  ] @ std.array.flat_map (fun t =>
+      if path_owned steps t.test then [] else
+      ["SPEC_UNOWNED: no step path covers tie test %{t.test}"]) ls.ties in
+  present [
+    (if unquant == [] then null else "LAW_UNQUANTIFIED: laws %{join ", " unquant} have no binder"),
+    (if dup_ids == [] && dup_names == [] then null
+     else "LAW_ID_DUP: duplicate law id or name %{join ", " (dup_ids @ dup_names)}"),
+    (if std.array.elem 'float cls then "SPEC_FLOAT: a type uses float" else null),
+    (if std.array.elem 'unknown cls then "TYPE_UNKNOWN: a binder or arg names an unknown type" else null),
+    (if total <= cap then null else "DOMAIN_TOO_LARGE: corpus size %{num total} exceeds cap %{num cap}"),
+  ] @ tie_vs @ unowned in
+let lean_spec_section = fun ls =>
+  let total = corpus_total ls in
+  join "\n" ([
+    "## Lean spec",
+    "",
+    "- Repo: `%{ls.repo_path}`",
+    "- Namespace: `%{ls.namespace}`",
+    "- Corpus cap: %{num ls.corpus.cap}; computed total: %{num total}",
+    "- Output: `%{ls.corpus.out}`",
+    "",
+    "### Functions",
+  ]
+  @ std.array.map (fun fn =>
+      "- `%{fn.name}`(%{join ", " (std.array.map (fun a => "%{a.name}: %{a.type}") fn.args)}): %{fn.returns}")
+    ls.fns
+  @ ["", "### Laws"]
+  @ std.array.map (fun l => "- **%{l.id}** %{l.name}: %{l.says}") ls.laws
+  @ ["", "### Ties"]
+  @ std.array.map (fun t => "- %{t.impl} `%{t.test}`") ls.ties
+  @ [""]) in
+let lean_rubric_rows = [
+  { id = "L1", pass = "each law binds at least one input and states a quantified property", fail = "a law has no binder or restates a lookup table" },
+  { id = "L2", pass = "the committed corpus byte-matches the manifest and regenerates cleanly", fail = "corpus drift or manifest mismatch" },
+  { id = "L3", pass = "every tie runs the full corpus with zero skips", fail = "a tie skips cases or is missing" },
+] in
+let lean_fence_extra = fun ls =>
+  "LEAN: lean4 checks %{ls.repo_path} exit 0; statements sync; corpus sync; ties green." in
+let lean_statements = fun ls =>
+  join "\n\n" (std.array.map (fun l => l.lean) ls.laws) ++ "\n" in
+let lean_corpus_json = fun ls =>
+  let types = ls.types in
+  let records = if std.record.has_field "records" ls then ls.records else {} in
+  let per_fn = std.record.from_array (std.array.map (fun fn => {
+    field = fn.name,
+    value = fn_domain types records ls.corpus fn,
+  }) ls.fns) in
+  (std.serialize 'Json {
+    repo_path = ls.repo_path,
+    namespace = ls.namespace,
+    list_max = ls.corpus.list_max,
+    nat_max = if std.record.has_field "nat_max" ls.corpus then ls.corpus.nat_max else 0,
+    cap = ls.corpus.cap,
+    out = ls.corpus.out,
+    domains = per_fn,
+    total = corpus_total ls,
+    expect_map = if std.record.has_field "expect_map" ls.corpus then ls.corpus.expect_map else {},
+    ties = ls.ties,
+  }) ++ "\n" in
+
 # ---------- field contracts (survive every merge, any priority) ----------
 let FenceCap = std.contract.custom (fun _label v =>
   if std.typeof v != 'Number then 'Error { message = "FENCE_CAP_WEAKENED: fence_max must be a number" }
@@ -124,7 +271,8 @@ let PackValid = std.contract.custom (fun _label v =>
     @ std.array.map (fun i => "STEP_ID_DUP: step id %{i} appears more than once") dup_ids
     @ std.array.map (fun i => "STEP_ID_INVALID: step id '%{i}' does not match ^G[0-9]+[a-z]?$") bad_ids
     @ std.array.map (fun r => "OWNER_ROLE_UNDECLARED: role %{r} owns a step but is not in roles") undeclared
-    @ overlaps in
+    @ overlaps
+    @ (if v.lean_spec != null then lean_violations v.lean_spec v.steps else []) in
   if vs == [] then 'Ok v
   else 'Error {
     message = "PACK_INVALID: %{num (std.array.length vs)} violation(s)",
@@ -136,6 +284,7 @@ let PackValid = std.contract.custom (fun _label v =>
   # Bind to any additive list an upper layer sets:
   #   let rules = ["..."] in { org_forbidden | law.list_floor rules = rules }
   list_floor = ListFloor,
+  compute_corpus_total = corpus_total,
 
   # ---------- law knobs: caps tighten only, rows and phrases only grow ----------
   fence_max | FenceCap | default = LAW_FENCE_MAX,
@@ -175,6 +324,8 @@ let PackValid = std.contract.custom (fun _label v =>
   steps | Array Step,
   review_body | String,
   spec_body | String,
+  # Optional Lean spec record (null keeps G0 render bytes unchanged).
+  lean_spec | Dyn | default = null,
   # Live seat facts, supplied by `materialize.nu --facts` through a temporary
   # wrapper. The default keeps intents without facts byte-identical.
   facts | {
@@ -239,19 +390,22 @@ let PackValid = std.contract.custom (fun _label v =>
     else join "; " (std.array.map seat_desc active),
   seats_text = seats_text_for facts,
 
-  fence_text_for = fun fx => join "\n" [
-    "You are PM looping %{product} %{slug}. You write no product code.",
-    "",
-    "Read after compact, in order: the product repo AGENTS.md, %{link wl.spec}, %{link wl.goal}, %{link wl.checklist}, %{link wl.rubric}, %{link wl.review}, %{link wl.status}.",
-    "",
-    "DONE only when %{link wl.checklist} %{join ", " (std.array.map (fun s => s.id) steps)} and %{join ", " (std.array.map (fun r => r.id) standing)} pass under %{link wl.rubric}. Paging a seat is not done.",
-    "",
-    "SQUAD: %{join "; " (std.array.map (fun s => "%{s.id} %{s.role}: %{s.title}") steps)}.",
-    "SEATS: %{seats_text_for fx}.",
-    "HOSTS: %{build_rule}.",
-    "MERGE: %{merge_rule}.",
-    "FORBIDDEN: %{join "; " forbidden_all}.",
-  ],
+  fence_text_for = fun fx =>
+    let core = [
+      "You are PM looping %{product} %{slug}. You write no product code.",
+      "",
+      "Read after compact, in order: the product repo AGENTS.md, %{link wl.spec}, %{link wl.goal}, %{link wl.checklist}, %{link wl.rubric}, %{link wl.review}, %{link wl.status}.",
+      "",
+      "DONE only when %{link wl.checklist} %{join ", " (std.array.map (fun s => s.id) steps)} and %{join ", " (std.array.map (fun r => r.id) standing)} pass under %{link wl.rubric}. Paging a seat is not done.",
+      "",
+      "SQUAD: %{join "; " (std.array.map (fun s => "%{s.id} %{s.role}: %{s.title}") steps)}.",
+      "SEATS: %{seats_text_for fx}.",
+      "HOSTS: %{build_rule}.",
+      "MERGE: %{merge_rule}.",
+      "FORBIDDEN: %{join "; " forbidden_all}.",
+    ] in
+    let tail = if lean_spec != null then ["", lean_fence_extra lean_spec] else [] in
+    join "\n" (core @ tail),
 
   fence_text = fence_text_for facts,
 
@@ -276,10 +430,13 @@ let PackValid = std.contract.custom (fun _label v =>
     @ ["## Standing (every step)"]
     @ std.array.map (fun r => "- [ ] %{r.id} %{r.task}") standing),
 
-  rubric_body = join "\n" (
+  rubric_body_base = join "\n" (
     ["| ID | Pass when | Fail when |", "|---|---|---|"]
     @ std.array.map (fun s => "| %{s.id} | %{s.pass} | %{s.fail} |") steps
     @ std.array.map (fun r => "| %{r.id} | %{r.pass} | %{r.fail} |") standing),
+  rubric_body = if lean_spec == null then rubric_body_base else
+    rubric_body_base ++ "\n" ++ join "\n" (std.array.map (fun r =>
+      "| %{r.id} | %{r.pass} | %{r.fail} |") lean_rubric_rows),
 
   wiki_vals = {
       hub = link wl.hub, review = link wl.review, spec = link wl.spec, checklist = link wl.checklist,
@@ -298,7 +455,8 @@ let PackValid = std.contract.custom (fun _label v =>
     let nf = facts_norm fx in
     let ft = fence_text_for nf in let fm = fence_max in let fp = forbidden_phrases in
     let st = steps in let ro = roles in
-    { fence_text = ft, fence_max = fm, forbidden_phrases = fp, steps = st, roles = ro, facts = nf },
+    let ls0 = lean_spec in
+    { fence_text = ft, fence_max = fm, forbidden_phrases = fp, steps = st, roles = ro, facts = nf, lean_spec = ls0 },
   view = view_for facts,
 
   # ---------- the export (interface proto-ncl-pack/v0) ----------
@@ -312,6 +470,7 @@ let PackValid = std.contract.custom (fun _label v =>
     let the_slug = slug in
     let the_status = std.string.from_enum status in
     let the_standing = standing in
+    let spec_lean_extra = if checked.lean_spec != null then "\n\n" ++ lean_spec_section checked.lean_spec else "" in
     {
       interface = "proto-ncl-pack/v0",
       product = the_product,
@@ -335,11 +494,12 @@ let PackValid = std.contract.custom (fun _label v =>
                          "- Rubric: %{link wl.rubric}", "- Goal: %{link wl.goal}", "- Status: %{link wl.status}" ]
           ++ "\n"),
         f (file_rel "reviews" "REVIEW") (mkdoc "REVIEW" review_body [wl.spec, wl.checklist, wl.rubric, wl.goal]).content,
-        f (file_rel "specs" "SPEC") (mkdoc "SPEC" (spec_body ++ "\n\n## File owners\n\n"
+        f (file_rel "specs" "SPEC") (mkdoc "SPEC" (spec_body ++ spec_lean_extra ++ "\n\n## File owners\n\n"
             ++ join "\n" (std.array.map (fun s => "- %{s.id} (%{s.role}): %{if s.paths == [] then "no files" else join ", " (std.array.map (fun p => "`%{p}`") s.paths)}") steps))
-            [wl.review, wl.checklist, wl.rubric, wl.goal]).content,
+          [wl.review, wl.checklist, wl.rubric, wl.goal]).content,
         f (file_rel "checklists" "CHECKLIST") (mkdoc "CHECKLIST" checklist_body [wl.spec, wl.rubric, wl.goal, wl.review]).content,
-        f (file_rel "rubrics" "RUBRIC") (mkdoc "RUBRIC" rubric_body [wl.checklist, wl.spec, wl.goal, wl.review]).content,
+        f (file_rel "rubrics" "RUBRIC") (mkdoc "RUBRIC" rubric_body
+            [wl.checklist, wl.spec, wl.goal, wl.review]).content,
         f (file_rel "goals" "GOAL") (mkdoc "GOAL"
             ("## Authorized goal text\n\n```\n%{checked.fence_text}\n```\n\nGoal text: %{num (len checked.fence_text)} characters (cap %{num checked.fence_max}).")
             [wl.spec, wl.checklist, wl.rubric, wl.review, wl.hub, wl.status]).content,
@@ -405,7 +565,11 @@ let PackValid = std.contract.custom (fun _label v =>
                  extra = [{ k = "parent", v = link wl.hub }, { k = "schema", v = link wl.goal_schema }],
                  refs = [wl.spec, wl.checklist, wl.rubric, wl.goal], tags = [product, slug, "brief", w] }
             ++ "# Brief - %{w} (%{product}/%{slug})\n\nDark until PM pages. Read %{link wl.spec}, %{link wl.checklist}, and %{link wl.rubric}.\n"))
-        writers,
+        writers
+      @ (if checked.lean_spec != null then [
+        f "lean/%{the_slug}/statements.lean" (lean_statements checked.lean_spec),
+        f "lean/%{the_slug}/corpus.json" (lean_corpus_json checked.lean_spec),
+      ] else []),
     },
   out =
     let rwf = render_with_facts in

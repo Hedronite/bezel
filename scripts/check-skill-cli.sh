@@ -41,6 +41,10 @@ grep -q 'nu materialize.nu' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not call materialize.nu"
 grep -qF 'list_floor' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document the layer floor helper"
+grep -qF 'lean_spec' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not document lean_spec"
+grep -qF 'LAW_UNQUANTIFIED' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not document lean contract codes"
 if grep -nE '/(Users|home)/|localhost|@[A-Za-z0-9._-]+\.(com|dev|net)' \
   "$skills/goal-pack/SKILL.md" "$skills/goal-pack/law.ncl" "$skills/goal-pack/materialize.nu"
 then
@@ -1626,5 +1630,75 @@ env -u BEZEL_PRIVATE_HASHES bash "$guard" "$priv/clean" >"$priv/out" 2>"$priv/er
 status=0
 BEZEL_PRIVATE_HASHES="$priv/hashes.json" bash "$guard" "$priv/token" >"$priv/out" 2>"$priv/err" || status=$?
 [[ $status -eq 1 ]] || fail "private guard env hash file exit was $status"
+
+# ---------- goal-pack lean_spec repo fixtures (G2) ----------
+gp_repo="$root/tests/goal-pack"
+[[ -d "$gp_repo/bridle" && -d "$gp_repo/payload" ]] \
+  || fail "missing tests/goal-pack/{bridle,payload}"
+if grep -rnE '/(Users|home)/|localhost|Obsidian|Atrium|100\.[0-9]+\.[0-9]+\.[0-9]+' "$gp_repo"; then
+  fail "tests/goal-pack contains a private-looking path or host"
+fi
+
+gp_lean_neg() {
+  local name=$1 pack=$2 code=$3
+  local v="$work/gp-lean-neg-$name"
+  rm -rf "$v"
+  mkdir -p "$v"
+  run "$work/out" "$skills/goal-pack/materialize.nu" "$pack" --vault "$v"
+  gp_check "lean-neg-$name" "$work/out" 2 "$code"
+  [[ -z "$(find "$v" -type f -print -quit 2>/dev/null)" ]] \
+    || fail "lean negative $name wrote files under $v"
+}
+
+gp_lean_export() {
+  local name=$1 pack=$2 want_total=$3
+  if ! "$nickel" export --format json "$pack" >"$work/out" 2>"$work/out.err"; then
+    cat "$work/out.err" >&2
+    fail "lean fixture $name nickel export failed"
+  fi
+  if [[ -s "$work/out.err" ]]; then
+    cat "$work/out.err" >&2
+    fail "lean fixture $name nickel stderr not empty"
+  fi
+  python3 - "$work/out" "$want_total" "$name" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+want = int(sys.argv[2])
+name = sys.argv[3]
+corpus = [f for f in doc["files"] if f["path"].endswith("corpus.json")]
+if len(corpus) != 1:
+    raise SystemExit(f"{name}: expected one corpus.json, got {len(corpus)}")
+total = json.loads(corpus[0]["content"])["total"]
+if total != want:
+    raise SystemExit(f"{name}: total {total} != {want}")
+fence = doc.get("fence") or {}
+if fence.get("chars", 0) > fence.get("cap", 3800):
+    raise SystemExit(f"{name}: fence over cap {fence}")
+if doc["fence"]["chars"] > 3800:
+    raise SystemExit(f"{name}: fence chars over 3800")
+goal = next(f for f in doc["files"] if f["path"].endswith("GOAL-payload.md") or f["path"].endswith("GOAL-bridle.md"))
+text = goal["content"]
+if "LEAN:" not in text:
+    raise SystemExit(f"{name}: GOAL missing LEAN line")
+if any(ord(c) > 127 for c in text.split("```", 1)[1].split("```", 1)[0]):
+    raise SystemExit(f"{name}: fence is not ASCII")
+PY
+}
+
+gp_lean_export bridle "$gp_repo/bridle/pack.ncl" 432
+gp_lean_export payload "$gp_repo/payload/pack.ncl" 3335
+for row in \
+  "law-unquantified:LAW_UNQUANTIFIED" \
+  "law-id-dup:LAW_ID_DUP" \
+  "type-unknown:TYPE_UNKNOWN" \
+  "spec-float:SPEC_FLOAT" \
+  "domain-too-large:DOMAIN_TOO_LARGE" \
+  "tie-missing:TIE_MISSING" \
+  "spec-unowned:SPEC_UNOWNED"
+do
+  dir=${row%%:*}
+  code=${row##*:}
+  gp_lean_neg "$dir" "$gp_repo/negative/$dir/pack.ncl" "$code"
+done
 
 echo "check-skill-cli: ok"

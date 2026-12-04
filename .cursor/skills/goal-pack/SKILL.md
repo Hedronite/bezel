@@ -201,9 +201,13 @@ frozen module, defines the functions in the namespace, and proves
 rendered files with the pack render, and records agree or disagree for every
 sentence and Lean pair.
 
-Row L4, also on the `LEAN:` line, requires the committed `<stem>_frozen.lean`
-and `<stem>.judge.json` to be byte-identical to the rendered files. The judge
-trusts both: a writer who edits them together with the corpus passes it.
+Row L4, also on the `LEAN:` line, reads: the committed frozen module is
+byte-identical to its render; the committed data file is byte-identical to its
+render, except that where the render has no `corpus_sha256` the committed file
+may add that one entry, equal to the hash approved in the recorded first-corpus
+review. A pin that differs from a rendered pin, any other difference, or no
+recorded approval fails. The judge trusts both files: a writer who edits them
+together with the corpus passes it.
 
 ### Writer rules
 
@@ -269,21 +273,23 @@ What it does:
    output coverage, and compares the result with the pin and the committed file.
 
 `corpus.sha256` is the pack's. Without it the judge refuses `CORPUS_UNPINNED`.
-A new Lean version changes the corpus bytes and needs a new pin. To pin a new
-corpus:
+A new Lean version changes the corpus bytes and needs a new pin.
+
+A first corpus exists only once writers have produced code, when the pack can no
+longer be rendered again without losing its ticks. A locked pack is not
+reopened for a pin. To pin a first corpus:
 
 1. Generate it with `--write`.
-2. Have QA review it. A first-corpus review states how many cases the sentences, laws and examples leave open.
-3. A pin freezes only stated behaviour. While any case is open, add a law or an
-   example, with its sentence, to the intent; render again; copy the two
-   rendered files; prove the new claim; generate again.
-4. When no case is open, put the sha256 the judge prints in `corpus.sha256`,
-   render again, copy the two rendered files, and commit them with the corpus.
+2. Have QA review it, and record the review as a note in the pack's evidence
+   folder, `foundry/<product>/evidence/<slug>/`. A first-corpus review states how many cases the sentences, laws and examples leave open.
+3. A pin freezes only stated behaviour: no hash is approved while a case is open.
+4. Record the approved sha256 (the judge prints it) in that note.
+5. Add it as `corpus_sha256` to the committed `<stem>.judge.json`, changing
+   nothing else in that file, and commit it with the corpus. Row L4 allows this
+   one entry, against that note.
 
-Rendering again is an amendment to the pack. `--force` rewrites the pack files,
-CHECKLIST ticks included, and refuses a hub past `awaiting-approval`
-(`PACK_LOCKED`), so the pack owner returns the hub to `awaiting-approval` first
-and ticks finished items again.
+A pack rendered with `corpus.sha256` in its intent already carries the pin; the
+committed data file then matches the render byte for byte.
 
 `JUDGE_TIMEOUT` (seconds, default 600) bounds the writer build and the judge step.
 

@@ -1,0 +1,2 @@
+# Extra constructor on Mode
+perl -i -pe 's/^inductive Mode$/inductive Mode\n  | ExtraPlant/' "$work/spec.lean"

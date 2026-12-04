@@ -1,0 +1,2 @@
+# Indented unlisted theorem
+printf '\n  theorem indented_unlisted : True := by trivial\n' >>"$work/spec.lean"

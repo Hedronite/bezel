@@ -1,0 +1,2 @@
+# M3a: drop a hypothesis from shadow_never_go
+perl -i -0pe 's/\(judgment : Judgment\) \(h : mode = Mode\.Shadow\)/\(judgment : Judgment\)/s' "$work/spec.lean"

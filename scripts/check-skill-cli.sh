@@ -33,13 +33,15 @@ do
 done
 
 # goal-pack: public Tier-2 skill. One envelope, public text, no store paths.
-for f in goal-pack/SKILL.md goal-pack/law.ncl goal-pack/materialize.nu; do
+for f in goal-pack/SKILL.md goal-pack/law.ncl goal-pack/materialize.nu goal-pack/lean-sync.nu; do
   [[ -f "$skills/$f" ]] || fail "missing $skills/$f"
 done
 grep -qF '{ ok, command, exit, data, error }' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document the shared envelope"
 grep -q 'nu materialize.nu' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not call materialize.nu"
+grep -q 'nu lean-sync.nu' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not call lean-sync.nu"
 grep -qF 'list_floor' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document the layer floor helper"
 grep -qF 'lean_spec' "$skills/goal-pack/SKILL.md" \
@@ -51,12 +53,14 @@ grep -qF 'TYPE_SHAPE' "$skills/goal-pack/SKILL.md" \
 grep -qF 'TYPE_RECURSIVE' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document TYPE_RECURSIVE"
 if grep -nE '/(Users|home)/|localhost|@[A-Za-z0-9._-]+\.(com|dev|net)' \
-  "$skills/goal-pack/SKILL.md" "$skills/goal-pack/law.ncl" "$skills/goal-pack/materialize.nu"
+  "$skills/goal-pack/SKILL.md" "$skills/goal-pack/law.ncl" "$skills/goal-pack/materialize.nu" \
+  "$skills/goal-pack/lean-sync.nu"
 then
   fail "goal-pack files contain a private-looking path, host, or address"
 fi
 if grep -nF '/nix/store' \
-  "$skills/goal-pack/SKILL.md" "$skills/goal-pack/law.ncl" "$skills/goal-pack/materialize.nu"
+  "$skills/goal-pack/SKILL.md" "$skills/goal-pack/law.ncl" "$skills/goal-pack/materialize.nu" \
+  "$skills/goal-pack/lean-sync.nu"
 then
   fail "goal-pack files hardcode a store path; resolve nickel by flag, env, or PATH"
 fi
@@ -1823,5 +1827,52 @@ PY
 
 python3 "$gp_repo/mutate_lean_spec_shape.py" \
   || fail "lean_spec shape mutation test failed"
+
+# ---------- goal-pack G3: lean-sync and statements.lean ----------
+run_lean_sync() {
+  local out=$1
+  local want=$2
+  shift 2
+  set +e
+  "$nu" --no-config-file "$skills/goal-pack/lean-sync.nu" "$@" >"$out" 2>"$out.err"
+  local rc=$?
+  set -e
+  if [[ -s "$out.err" ]]; then
+    cat "$out.err" >&2
+    fail "lean-sync stderr not empty"
+  fi
+  if [[ "$want" == "0" ]]; then
+    [[ "$rc" -eq 0 ]] || fail "lean-sync expected exit 0, got $rc: $(cat "$out")"
+    expect "$out" true lean-sync 0
+  else
+    [[ "$rc" -eq 2 ]] || fail "lean-sync expected exit 2, got $rc: $(cat "$out")"
+    expect "$out" false lean-sync 2
+  fi
+}
+
+bridle_stmt="$bezel_root/spec/bridle_verdict.statements.lean"
+bridle_spec="$bezel_root/spec/bridle_verdict.lean"
+payload_stmt="$gp_repo/payload/statements.lean"
+payload_spec="$bezel_root/spec/demo_payload.lean"
+[[ -f "$bridle_stmt" ]] || fail "missing $bridle_stmt"
+[[ -f "$payload_stmt" && -f "$payload_spec" ]] || fail "missing payload statements or spec"
+
+nickel export "$gp_repo/bridle/pack.ncl" >"$work/bridle-export.json"
+python3 - "$work/bridle-export.json" "$bridle_stmt" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+for f in doc["files"]:
+    if f["path"].endswith("bridle/statements.lean"):
+        open(sys.argv[2], encoding="utf-8").read() == f["content"] or sys.exit(
+            "bridle_verdict.statements.lean drift from bridle fixture render")
+        sys.exit(0)
+raise SystemExit("bridle export missing statements.lean")
+PY
+
+run_lean_sync "$work/out" 0 "$bridle_stmt" "$bridle_spec"
+run_lean_sync "$work/out" 0 "$payload_stmt" "$payload_spec"
+
+perl -e 'alarm shift; exec @ARGV' 600 bash "$gp_repo/lean-sync/run-lean-sync-plants.sh" \
+  || fail "lean-sync plants failed or timed out"
 
 echo "check-skill-cli: ok"

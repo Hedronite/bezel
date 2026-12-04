@@ -70,6 +70,17 @@ and no `nickel` on `PATH`), the run prints
 `{ ok: false, command: "materialize", exit: 127, data: null, error: "..." }`,
 writes nothing, and still exits the process `0` with empty stderr.
 
+```bash
+nu lean-sync.nu <statements.lean> <spec.lean>
+```
+
+Committed `statements.lean` is what Nickel renders for `lean_spec`: types,
+frozen helpers, and law theorem headers through the conclusion (no `:=`). The
+second path is the product spec Lean file. The script prints
+`{ ok, command, exit, data, error }` and, unlike `materialize.nu`, exits the
+process non-zero on any refusal (`exit` 2). Callers that gate CI on `$?` must
+use this script, not the envelope alone.
+
 ## Intent
 
 ```nickel

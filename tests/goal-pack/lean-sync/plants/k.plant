@@ -1,0 +1,2 @@
+# Shadow final name in another namespace
+printf '\nnamespace ShadowNs\ndef shadow_never_go : Nat := 0\nend ShadowNs\n' >>"$work/spec.lean"

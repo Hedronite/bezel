@@ -1,0 +1,2 @@
+# Append disjunct to conclusion of shadow_never_go
+perl -i -pe 's/judgment ≠ Verdict\.Go :=/judgment ≠ Verdict.Go ∨ false :=/' "$work/spec.lean"

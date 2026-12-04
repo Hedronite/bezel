@@ -1,0 +1,2 @@
+# Attribute on theorem
+perl -i -pe 's/^theorem shadow_never_go/@\[simp]\n&/' "$work/spec.lean"

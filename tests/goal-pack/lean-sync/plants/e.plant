@@ -1,0 +1,2 @@
+# Unlisted theorem
+printf '\n\ntheorem unlisted_extra_law (m : Mode) : True := by trivial\n' >>"$work/spec.lean"

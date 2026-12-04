@@ -1,0 +1,17 @@
+cat >"$work/statements.lean" <<'EOF'
+inductive Tag where
+  | A
+  | B (n : Nat)
+
+theorem tag_ok : True :=
+EOF
+cat >"$work/spec.lean" <<'EOF'
+import Lean
+
+inductive Tag where
+  | A
+  | B (n : Bool)
+
+theorem tag_ok : True :=
+  trivial
+EOF

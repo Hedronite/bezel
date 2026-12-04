@@ -1,0 +1,1 @@
+perl -i -pe 's/judgment ≠ Verdict\.Go :=/judgment = Verdict.Check := \/-- "≠ Verdict.Go" string preserved: "decide … ≠ Verdict.Go" --\//' "$work/spec.lean"

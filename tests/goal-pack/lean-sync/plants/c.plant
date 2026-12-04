@@ -1,0 +1,1 @@
+perl -i -0pe 's/(theorem shadow_never_go.*?)\n(    decide mode effect findings gate judgment )≠ Verdict\.Go( :=)/$1\n\/-- frozen original: $2≠ Verdict.Go --\/\n$2= Verdict.Go$3/s' "$work/spec.lean"

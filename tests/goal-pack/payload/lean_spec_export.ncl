@@ -1,0 +1,1 @@
+(import "./intent.ncl").lean_spec

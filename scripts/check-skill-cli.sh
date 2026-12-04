@@ -7,6 +7,7 @@ set -euo pipefail
 script_dir=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 root=$(CDPATH= cd -- "$script_dir/.." && pwd)
 skills=${1:-$root/.agents/skills}
+bezel_root=${2:-$root}
 nu=${NU:-nu}
 
 fail() {
@@ -41,6 +42,14 @@ grep -q 'nu materialize.nu' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not call materialize.nu"
 grep -qF 'list_floor' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document the layer floor helper"
+grep -qF 'lean_spec' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not document lean_spec"
+grep -qF 'LAW_UNQUANTIFIED' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not document lean contract codes"
+grep -qF 'TYPE_SHAPE' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not document TYPE_SHAPE"
+grep -qF 'TYPE_RECURSIVE' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not document TYPE_RECURSIVE"
 if grep -nE '/(Users|home)/|localhost|@[A-Za-z0-9._-]+\.(com|dev|net)' \
   "$skills/goal-pack/SKILL.md" "$skills/goal-pack/law.ncl" "$skills/goal-pack/materialize.nu"
 then
@@ -1626,5 +1635,193 @@ env -u BEZEL_PRIVATE_HASHES bash "$guard" "$priv/clean" >"$priv/out" 2>"$priv/er
 status=0
 BEZEL_PRIVATE_HASHES="$priv/hashes.json" bash "$guard" "$priv/token" >"$priv/out" 2>"$priv/err" || status=$?
 [[ $status -eq 1 ]] || fail "private guard env hash file exit was $status"
+
+# ---------- goal-pack lean_spec repo fixtures (G2) ----------
+gp_repo="$bezel_root/tests/goal-pack"
+[[ -d "$gp_repo/bridle" && -d "$gp_repo/payload" ]] \
+  || fail "missing tests/goal-pack/{bridle,payload}"
+if grep -rnE '/(Users|home)/|localhost|Obsidian|Atrium|100\.[0-9]+\.[0-9]+\.[0-9]+' "$gp_repo"; then
+  fail "tests/goal-pack contains a private-looking path or host"
+fi
+
+gp_lean_neg() {
+  local name=$1 pack=$2 code=$3
+  local v="$work/gp-lean-neg-$name"
+  local timeout_s=${GP_LEAN_NEG_TIMEOUT:-20}
+  rm -rf "$v"
+  mkdir -p "$v"
+  : >"$work/out.err"
+  set +e
+  if command -v timeout >/dev/null 2>&1; then
+    timeout "$timeout_s"s "$nu" --no-config-file "$skills/goal-pack/materialize.nu" "$pack" --vault "$v" \
+      >"$work/out" 2>"$work/out.err"
+    local rc=$?
+  else
+    perl -e "alarm shift; exec @ARGV" "$timeout_s" "$nu" --no-config-file "$skills/goal-pack/materialize.nu" \
+      "$pack" --vault "$v" >"$work/out" 2>"$work/out.err"
+    local rc=$?
+  fi
+  set -e
+  if [[ $rc -eq 124 ]]; then
+    fail "lean negative $name timed out after ${timeout_s}s (likely hang)"
+  fi
+  if [[ $rc -ne 0 && ! -s "$work/out" ]]; then
+    cat "$work/out.err" >&2
+    fail "lean negative $name materialize failed ($rc)"
+  fi
+  if [[ -s "$work/out.err" ]]; then
+    cat "$work/out.err" >&2
+    fail "lean negative $name stderr not empty"
+  fi
+  gp_check "lean-neg-$name" "$work/out" 2 "$code"
+  [[ -z "$(find "$v" -type f -print -quit 2>/dev/null)" ]] \
+    || fail "lean negative $name wrote files under $v"
+}
+
+gp_lean_export() {
+  local name=$1 pack=$2 want_total=$3
+  if ! "$nickel" export --format json "$pack" >"$work/out" 2>"$work/out.err"; then
+    cat "$work/out.err" >&2
+    fail "lean fixture $name nickel export failed"
+  fi
+  if [[ -s "$work/out.err" ]]; then
+    cat "$work/out.err" >&2
+    fail "lean fixture $name nickel stderr not empty"
+  fi
+  python3 - "$work/out" "$want_total" "$name" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+want = int(sys.argv[2])
+name = sys.argv[3]
+corpus = [f for f in doc["files"] if f["path"].endswith("corpus.json")]
+if len(corpus) != 1:
+    raise SystemExit(f"{name}: expected one corpus.json, got {len(corpus)}")
+total = json.loads(corpus[0]["content"])["total"]
+if total != want:
+    raise SystemExit(f"{name}: total {total} != {want}")
+fence = doc.get("fence") or {}
+if fence.get("chars", 0) > fence.get("cap", 3800):
+    raise SystemExit(f"{name}: fence over cap {fence}")
+if doc["fence"]["chars"] > 3800:
+    raise SystemExit(f"{name}: fence chars over 3800")
+goal = next(f for f in doc["files"] if f["path"].endswith("GOAL-payload.md") or f["path"].endswith("GOAL-bridle.md"))
+text = goal["content"]
+if "LEAN:" not in text:
+    raise SystemExit(f"{name}: GOAL missing LEAN line")
+if any(ord(c) > 127 for c in text.split("```", 1)[1].split("```", 1)[0]):
+    raise SystemExit(f"{name}: fence is not ASCII")
+PY
+}
+
+gp_lean_export bridle "$gp_repo/bridle/pack.ncl" 432
+gp_lean_export payload "$gp_repo/payload/pack.ncl" 3335
+
+if ! "$nickel" export --format json "$gp_repo/payload/pack.ncl" >"$work/out" 2>"$work/out.err"; then
+  cat "$work/out.err" >&2
+  fail "payload fixture nickel export failed"
+fi
+stmt=$(python3 - "$work/out" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+for f in doc["files"]:
+    if f["path"].endswith("lean/payload/statements.lean"):
+        print(f["content"], end="")
+        break
+else:
+    raise SystemExit("missing statements.lean")
+PY
+)
+echo "$stmt" | grep -q '^inductive Tag where' || fail "statements.lean missing inductive Tag"
+echo "$stmt" | grep -q '^def any_fail (xs : List Tag)' || fail "statements.lean missing frozen any_fail"
+echo "$stmt" | grep -q '^theorem fail_dominates' || fail "statements.lean missing fail_dominates theorem"
+
+if ! "$nickel" export --format json "$gp_repo/positive/tie-hash-owned/pack.ncl" >"$work/out" 2>"$work/out.err"; then
+  cat "$work/out.err" >&2
+  fail "tie-hash-owned positive export failed"
+fi
+
+for row in \
+  "law-unquantified:LAW_UNQUANTIFIED" \
+  "law-id-dup:LAW_ID_DUP" \
+  "type-unknown:TYPE_UNKNOWN" \
+  "spec-float:SPEC_FLOAT" \
+  "domain-too-large:DOMAIN_TOO_LARGE" \
+  "tie-missing:TIE_MISSING" \
+  "spec-unowned:SPEC_UNOWNED" \
+  "payload-float-field:SPEC_FLOAT" \
+  "type-shape:TYPE_SHAPE" \
+  "type-recursive:TYPE_RECURSIVE" \
+  "list-cycle-self:TYPE_RECURSIVE" \
+  "list-cycle-mutual:TYPE_RECURSIVE" \
+  "field-number-payload:TYPE_SHAPE" \
+  "field-number-record:TYPE_SHAPE" \
+  "empty-enum:TYPE_SHAPE" \
+  "empty-payload:TYPE_SHAPE" \
+  "empty-record:TYPE_SHAPE" \
+  "types-map-scalar:TYPE_SHAPE" \
+  "records-map-scalar:TYPE_SHAPE" \
+  "record-def-number:TYPE_SHAPE" \
+  "record-def-bool:TYPE_SHAPE" \
+  "record-def-array:TYPE_SHAPE" \
+  "record-def-null:TYPE_SHAPE" \
+  "record-def-string:TYPE_SHAPE" \
+  "type-def-number:TYPE_SHAPE" \
+  "type-def-bool:TYPE_SHAPE" \
+  "type-def-null:TYPE_SHAPE" \
+  "type-def-string:TYPE_SHAPE"
+do
+  dir=${row%%:*}
+  code=${row##*:}
+  gp_lean_neg "$dir" "$gp_repo/negative/$dir/pack.ncl" "$code"
+done
+
+if ! "$nickel" export --format json "$gp_repo/positive/record-valid/pack.ncl" >"$work/out" 2>"$work/out.err"; then
+  cat "$work/out.err" >&2
+  fail "record-valid nickel export failed"
+fi
+python3 - "$work/out" <<'PY'
+import json, sys
+doc = json.load(open(sys.argv[1], encoding="utf-8"))
+corpus = [f for f in doc["files"] if f["path"].endswith("corpus.json")]
+if len(corpus) != 1:
+    raise SystemExit(f"record-valid: expected one corpus.json, got {len(corpus)}")
+total = json.loads(corpus[0]["content"])["total"]
+if total != 31:
+    raise SystemExit(f"record-valid: total {total} != 31")
+stmt = spec = None
+for f in doc["files"]:
+    if f["path"].endswith("lean/record-valid/statements.lean"):
+        stmt = f["content"]
+    if f["path"].endswith("SPEC-record-valid.md"):
+        spec = f["content"]
+if stmt is None or "structure Row where" not in stmt or "  n : Nat" not in stmt:
+    raise SystemExit(f"missing Row structure in statements:\n{stmt!r}")
+if spec is None or "### Records" not in spec or "`Row` record: n: Nat" not in spec:
+    raise SystemExit(f"missing Records in SPEC:\n{spec!r}")
+PY
+
+if ! "$nickel" export --format json "$gp_repo/positive/record-valid/pack.ncl" >"$work/record-nat.json" 2>"$work/out.err" \
+  || ! "$nickel" export --format json "$gp_repo/positive/record-field-bool/pack.ncl" >"$work/record-bool.json" 2>"$work/out.err"
+then
+  cat "$work/out.err" >&2
+  fail "record field-type compare export failed"
+fi
+python3 - "$work/record-nat.json" "$work/record-bool.json" <<'PY'
+import json, sys
+def row_line(doc):
+    for f in doc["files"]:
+        if f["path"].endswith("statements.lean"):
+            for line in f["content"].splitlines():
+                if line.strip().startswith("n :"):
+                    return line
+    raise SystemExit("no n field line")
+nat = row_line(json.load(open(sys.argv[1], encoding="utf-8")))
+bool_ = row_line(json.load(open(sys.argv[2], encoding="utf-8")))
+if nat == bool_ or "Nat" not in nat or "Bool" not in bool_:
+    raise SystemExit(f"record field types did not differ: {nat!r} vs {bool_!r}")
+PY
+
+python3 "$gp_repo/mutate_lean_spec_shape.py" \
+  || fail "lean_spec shape mutation test failed"
 
 echo "check-skill-cli: ok"

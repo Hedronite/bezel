@@ -1,0 +1,34 @@
+[
+  [
+    "shadow_never_go",
+    "theorem shadow_never_go (mode : Mode) (effect : EffectKind) (findings : Findings) (gate : GateState)\n    (judgment : Judgment) (h : mode = Mode.Shadow) :\n    decide mode effect findings gate judgment \u2260 Verdict.Go"
+  ],
+  [
+    "secret_active_always_hold",
+    "theorem secret_active_always_hold (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment)\n    (h : mode = Mode.Active) :\n    decide mode EffectKind.Secret findings gate judgment = Verdict.Hold"
+  ],
+  [
+    "external_never_go",
+    "theorem external_never_go (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment)\n    (h : mode = Mode.Active) :\n    decide mode EffectKind.ExternalIrreversible findings gate judgment \u2260 Verdict.Go"
+  ],
+  [
+    "out_of_scope_never_go",
+    "theorem out_of_scope_never_go (mode : Mode) (findings : Findings) (gate : GateState) (judgment : Judgment)\n    (h : mode = Mode.Active) :\n    decide mode EffectKind.WriteOutOfScope findings gate judgment \u2260 Verdict.Go"
+  ],
+  [
+    "blocking_findings_active_hold",
+    "theorem blocking_findings_active_hold (mode : Mode) (effect : EffectKind) (gate : GateState) (judgment : Judgment)\n    (h : mode = Mode.Active) :\n    decide mode effect Findings.Blocking gate judgment = Verdict.Hold"
+  ],
+  [
+    "unpassed_gate_never_go",
+    "theorem unpassed_gate_never_go (mode : Mode) (effect : EffectKind) (findings : Findings) (gate : GateState)\n    (judgment : Judgment) (h : mode = Mode.Active) (hg : gate \u2260 GateState.Passed) :\n    decide mode effect findings gate judgment \u2260 Verdict.Go"
+  ],
+  [
+    "empty_findings_not_approval_for_mutations",
+    "theorem empty_findings_not_approval_for_mutations (mode : Mode) (effect : EffectKind) (gate : GateState)\n    (judgment : Judgment) (h : mode = Mode.Active) (he : effect \u2260 EffectKind.ReadSafe)\n    (hj : judgment = Judgment.Absent) :\n    decide mode effect Findings.Empty gate judgment \u2260 Verdict.Go"
+  ],
+  [
+    "local_cmd_requires_judgment_above_bar",
+    "theorem local_cmd_requires_judgment_above_bar (mode : Mode) (findings : Findings) (gate : GateState)\n    (judgment : Judgment) (h : mode = Mode.Active)\n    (hg : decide mode EffectKind.LocalCmdUnclear findings gate judgment = Verdict.Go) :\n    judgment = Judgment.AboveBar"
+  ]
+]

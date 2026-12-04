@@ -160,10 +160,12 @@ Records are closed: an unknown field is `TYPE_SHAPE`.
 |---|---|
 | `types` | enum: constructor list. Payload type: record of constructor to field types. Payload constructors and fields are ordered by name |
 | `helpers` | every name a law or example uses that is not a function, type or Lean `Init` name. `lean` is exactly one `def` of that name |
-| `laws` | `id`, `name`, `says`, `lean`. `lean` is one proposition that begins with `∀` (or `forall`, which Nickel allows inside strings) |
+| `laws` | `id`, `name`, `says`, `lean`. `lean` is one proposition that begins with `∀` (or `forall`, which Nickel allows inside strings) and mentions at least one function under test |
 | `examples` | required. `id`, `name`, `says`, `lean`, a closed proposition. Every function appears in at least one |
 | `prose_only` | optional. `id`, `says`, `why` |
-| `corpus.nat_max` | required when a function argument reaches `Nat` |
+| `says` | at least two words with letters, for every law, example and prose item |
+| `corpus.nat_max` | required, and at least 1, when a function argument reaches `Nat` |
+| `corpus.list_max` | at least 1 when a function argument reaches a `List` |
 | `corpus.expect_map` | optional. Result constructor to corpus string: every result constructor, each to a different string |
 | `corpus.unreached` | optional. Per function, each constructor (or `"true"` / `"false"`) that never appears, with a reason |
 | `corpus.sha256` | optional pin of the reviewed corpus. Without it the judge refuses, except when writing a first corpus for review |
@@ -265,7 +267,8 @@ The same monotone rule holds for the other knobs: `fence_max` may tighten
 | `NICKEL_ERROR` | Nickel rejected the pack and no coded diagnostic line exists |
 | `LAW_UNQUANTIFIED` | a `lean_spec` law does not begin with a universal quantifier |
 | `LAW_ID_DUP` | two laws, examples or prose items share an id, or two laws or two examples share a name |
-| `SAYS_MISSING` | a law, example or prose item has no sentence |
+| `SAYS_MISSING` | a law, example or prose item has no sentence of two or more words with letters |
+| `LAW_NO_FUNCTION` | a law mentions no function under test; a comment, a bound variable or a field label of that name does not count |
 | `HELPER_UNFROZEN` | a helper has no `lean` or is not exactly one `def` of its name, or a law or example uses a name that nothing frozen declares |
 | `EXAMPLE_MISSING` | a function appears in no example |
 | `EXPECT_MAP_PARTIAL` | `expect_map` leaves a result constructor out |

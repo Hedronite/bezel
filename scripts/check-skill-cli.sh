@@ -52,7 +52,7 @@ grep -qF 'TYPE_SHAPE' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document TYPE_SHAPE"
 grep -qF 'TYPE_RECURSIVE' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document TYPE_RECURSIVE"
-for code in SAYS_MISSING HELPER_UNFROZEN EXAMPLE_MISSING EXPECT_MAP_PARTIAL \
+for code in SAYS_MISSING LAW_NO_FUNCTION HELPER_UNFROZEN EXAMPLE_MISSING EXPECT_MAP_PARTIAL \
   EXPECT_MAP_NOT_INJECTIVE EXPECT_MAP_UNKNOWN UNREACHED_UNKNOWN NAME_COLLISION NAME_RESERVED
 do
   grep -qF "$code" "$skills/goal-pack/SKILL.md" \
@@ -1795,6 +1795,13 @@ domains-removed|TYPE_SHAPE|corpus.domains: removed field
 nat-max-missing|TYPE_SHAPE|missing required field nat_max
 example-missing|EXAMPLE_MISSING|function 'active' appears in no example
 says-missing|SAYS_MISSING|P1 has no sentence
+says-period|SAYS_MISSING|P1 has no sentence
+says-zero-width|SAYS_MISSING|P1 has no sentence
+law-no-function|LAW_NO_FUNCTION|law P1 mentions no function
+law-function-in-comment|LAW_NO_FUNCTION|law P1 mentions no function
+law-function-as-field-label|LAW_NO_FUNCTION|law S1 mentions no function
+nat-max-zero|TYPE_SHAPE|corpus.nat_max: must be at least 1
+list-max-zero|TYPE_SHAPE|corpus.list_max: must be at least 1
 expect-map-partial|EXPECT_MAP_PARTIAL|no entry for Fail
 expect-map-not-injective|EXPECT_MAP_NOT_INJECTIVE|maps to pass
 expect-map-unknown|EXPECT_MAP_UNKNOWN|Nope is not

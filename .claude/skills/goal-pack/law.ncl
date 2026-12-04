@@ -94,6 +94,12 @@ let lean_tokens = fun s =>
   std.array.filter (fun t => !(is_comment t))
     (std.array.map (fun m => m.matched) (find_tokens s)) in
 let is_blank = fun s => std.string.is_match "^\\s*$" s in
+# a word counts only if it holds a letter; the Hangul fillers are letters that
+# show nothing, so they do not count
+let find_words = std.string.find_all "\\S+" in
+let has_letter = std.string.is_match "[\\p{L}--[\\x{115F}\\x{1160}\\x{3164}\\x{FFA0}]]" in
+let is_sentence = fun s =>
+  std.array.length (std.array.filter (fun w => has_letter w.matched) (find_words s)) >= 2 in
 let shape_err = fun path detail => "TYPE_SHAPE: %{path}: %{detail}" in
 let shape_text = fun path v =>
   if std.typeof v != 'String then [shape_err path "expected string"]
@@ -210,11 +216,12 @@ let shape_tie = fun path v =>
   shape_obj path ["impl", "repo", "fns", "test"] {}
     { impl = shape_text, repo = shape_text, fns = shape_list 1 shape_ident, test = shape_path } v in
 
-let rec type_uses_nat = fun types records t visiting =>
-  if list_inner t != null then type_uses_nat types records (list_inner t) visiting
-  else if t == "Nat" then true
+# does a type expression reach one that `hit` accepts
+let rec type_reaching = fun hit types records t visiting =>
+  if hit t then true
+  else if list_inner t != null then type_reaching hit types records (list_inner t) visiting
   else if std.array.elem t visiting || !type_known types records t || is_builtin_type t then false
-  else std.array.any (fun d => type_uses_nat types records d (visiting @ [t]))
+  else std.array.any (fun d => type_reaching hit types records d (visiting @ [t]))
     (field_type_strings types records t) in
 
 let lean_spec_shape_errors = fun ls =>
@@ -235,13 +242,20 @@ let lean_spec_shape_errors = fun ls =>
     } ls in
   if base != [] then base
   else
-    # a dropped nat_max would silently shrink every Nat domain to one value
+    # a missing or zero bound would silently shrink a domain to one value
     let records = opt "records" {} ls in
-    let nat_used = std.array.any (fun fn =>
-      std.array.any (fun a => type_uses_nat ls.types records a.type []) fn.args) ls.fns in
-    if nat_used && !(std.record.has_field "nat_max" ls.corpus) then
-      [shape_err "lean_spec.corpus" "missing required field nat_max (a function argument uses Nat)"]
-    else [] in
+    let reached = fun hit => std.array.any (fun fn =>
+      std.array.any (fun a => type_reaching hit ls.types records a.type []) fn.args) ls.fns in
+    let nat_used = reached (fun t => t == "Nat") in
+    let list_used = reached (fun t => list_inner t != null) in
+    (if nat_used && !(std.record.has_field "nat_max" ls.corpus) then
+       [shape_err "lean_spec.corpus" "missing required field nat_max (a function argument uses Nat)"]
+     else if nat_used && ls.corpus.nat_max < 1 then
+       [shape_err "lean_spec.corpus.nat_max" "must be at least 1 (a function argument uses Nat)"]
+     else [])
+    @ (if list_used && ls.corpus.list_max < 1 then
+         [shape_err "lean_spec.corpus.list_max" "must be at least 1 (a function argument uses List)"]
+       else []) in
 
 # ---------- lean_spec types and domain size ----------
 let rec user_type_names_in = fun types records t =>
@@ -467,10 +481,14 @@ let lean_unknown_names = fun ctx toks =>
   uniq (std.array.flat_map check (std.array.range 0 (std.array.length toks))) in
 
 # does the claim refer to this function (not merely bind a variable of that name)
+# a name before `:=` is a field label, not a use
 let lean_refers_to = fun ns claim name =>
   !(std.array.elem name claim.binders)
-  && std.array.any (fun t =>
-       t == name || t == "%{ns}.%{name}" || starts_with "%{name}." t) claim.toks in
+  && std.array.any (fun i =>
+       let t = std.array.at i claim.toks in
+       (t == name || t == "%{ns}.%{name}" || starts_with "%{name}." t)
+       && !(i + 1 < std.array.length claim.toks && std.array.at (i + 1) claim.toks == ":="))
+     (std.array.range 0 (std.array.length claim.toks)) in
 
 let lean_frozen_violations = fun ls =>
   let types = ls.types in
@@ -569,12 +587,16 @@ let lean_violations = fun ls steps =>
   let unquant = std.array.map (fun l => l.id) (std.array.filter (fun l =>
     !(std.string.is_match "^\\s*(∀|forall($|[\\s({\\[⦃]))" l.lean)) ls.laws) in
   let silent = std.array.map (fun x => x.id) (std.array.filter (fun x =>
-    !(std.record.has_field "says" x) || is_blank x.says) (ls.laws @ examples @ prose)) in
-  let example_claims = std.array.map (fun e =>
-    let words = lean_tokens e.lean in
-    { toks = words, binders = lean_binders words }) examples in
+    !(std.record.has_field "says" x) || !(is_sentence x.says)) (ls.laws @ examples @ prose)) in
+  let claim_words = fun c =>
+    let words = lean_tokens c.lean in
+    { id = c.id, toks = words, binders = lean_binders words } in
+  let example_claims = std.array.map claim_words examples in
   let bare = std.array.filter (fun fn =>
     !(std.array.any (fun c => lean_refers_to ls.namespace c fn.name) example_claims)) ls.fns in
+  let aimless = std.array.filter (fun c =>
+    !(std.array.any (fun fn => lean_refers_to ls.namespace c fn.name) ls.fns))
+    (std.array.map claim_words ls.laws) in
   let total = if cyclic == [] then corpus_total ls else 0 in
   let cap = corpus.cap in
   let fn_names = std.array.map (fun f => f.name) ls.fns in
@@ -594,7 +616,9 @@ let lean_violations = fun ls steps =>
   @ lean_frozen_violations ls
   @ (if unquant == [] then []
      else ["LAW_UNQUANTIFIED: laws %{join ", " unquant} do not begin with a universal quantifier"])
-  @ (if silent == [] then [] else ["SAYS_MISSING: %{join ", " silent} has no sentence"])
+  @ (if silent == [] then []
+     else ["SAYS_MISSING: %{join ", " silent} has no sentence of two or more words"])
+  @ std.array.map (fun c => "LAW_NO_FUNCTION: law %{c.id} mentions no function under test") aimless
   @ std.array.map (fun fn => "EXAMPLE_MISSING: function '%{fn.name}' appears in no example") bare
   @ present [
     (if std.array.elem 'float cls then "SPEC_FLOAT: a type uses float" else null),

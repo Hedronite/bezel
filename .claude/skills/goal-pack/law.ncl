@@ -119,6 +119,8 @@ let no_line_break = std.string.is_match
 let no_code_fence = std.string.is_match "^(?:`{0,2}[^`])*`{0,2}$" in
 # wikilink opener: anchored so grapheme joins cannot drop a second '['
 let no_wikilink_opener = std.string.is_match "^([^\\[]|\\[[^\\[])*$" in
+let norm_ws = fun s =>
+  std.string.replace_regex "[ \\t\\r\\n]+" " " (std.string.lowercase s) in
 # all Lean text: printable ASCII except the double quote, newline, and these
 # symbols. With nothing else, each code point is its own grapheme, so the token
 # checks below see every character.
@@ -958,10 +960,7 @@ let PackValid = std.contract.custom (fun _label v =>
   let raw_facts = [v.facts.occupancy, v.facts.workspace, v.facts.captured]
     @ std.array.flat_map seat_texts v.facts.seats in
   let bad_facts = std.array.filter fact_bad raw_facts in
-  let fence_norm =
-    let lower = std.string.lowercase fence in
-    std.string.replace "\n" " "
-      (std.string.replace "\r" " " (std.string.replace "\r\n" " " lower)) in
+  let fence_norm = norm_ws fence in
   let vs = present [
       (if len fence > v.fence_max
        then "FENCE_OVER_CAP: goal fence is %{num (len fence)} chars (cap %{num v.fence_max})" else null),
@@ -973,7 +972,7 @@ let PackValid = std.contract.custom (fun _label v =>
        else "FACTS_INVALID: seat or recon text contains a newline, triple backtick, or wikilink opener"),
     ]
     @ std.array.flat_map
-        (fun p => if std.string.contains (std.string.lowercase p) fence_norm
+        (fun p => if std.string.contains (norm_ws p) fence_norm
                   then ["FENCE_FORBIDDEN: goal fence contains '%{p}'"] else [])
         v.forbidden_phrases
     @ std.array.map (fun i => "STEP_ID_DUP: step id %{i} appears more than once") dup_ids

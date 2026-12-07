@@ -1505,6 +1505,54 @@ printf '((import "./law.ncl") & (import "./intent-forbidden-crlf.ncl")).out\n' >
 run "$work/out" "$skills/goal-pack/materialize.nu" "$gp/pack-merge-crlf.ncl" --vault "$gp/vault-fence-crlf" --facts "$gp/facts.json"
 gp_codes fence-forbidden-crlf "$work/out" "FENCE_CONTROL FENCE_FORBIDDEN"
 [[ -z "$(ls -A "$gp/vault-fence-crlf" 2>/dev/null)" ]] || fail "goal-pack R15 crlf forbidden wrote after refusal"
+python3 - >"$gp/intent-forbidden-ws1.ncl" <<'PY'
+print("""{
+  product = "demo",
+  slug = "m1",
+  title = "export pipeline",
+  date = "2026-11-22",
+  roles = ["pm", "backend", "qa"],
+  review_body = "## Findings\\n\\n- F1: exports are built in three places.",
+  spec_body = "## Target\\n\\nOne export endpoint and one e2e matrix.",
+  pack_forbidden = ["placeholder text in shipped copy"],
+  merge_rule = "writers never merge; do not \nrun /goal in the MERGE line",
+  steps = [
+    { id = "G0", title = "export endpoint", role = "backend", paths = ["src/api", "tests/api"],
+      pass = "api tests green", fail = "any api test red or skipped" },
+    { id = "G1", title = "e2e matrix", role = "qa", paths = ["tests/e2e"],
+      pass = "matrix green and evidence filed", fail = "any case red or skipped",
+      depends_on = ["G0"] },
+  ],
+}""")
+PY
+printf '((import "./law.ncl") & (import "./intent-forbidden-ws1.ncl")).out\n' >"$gp/pack-forbidden-ws1.ncl"
+run "$work/out" "$skills/goal-pack/materialize.nu" "$gp/pack-forbidden-ws1.ncl" --vault "$gp/vault-forbidden-ws1" --facts "$gp/facts.json"
+gp_check fence-forbidden-ws1 "$work/out" 2 FENCE_FORBIDDEN
+[[ -z "$(ls -A "$gp/vault-forbidden-ws1" 2>/dev/null)" ]] || fail "goal-pack R15 ws1 wrote after refusal"
+python3 - >"$gp/intent-forbidden-ws2.ncl" <<'PY'
+print("""{
+  product = "demo",
+  slug = "m1",
+  title = "export pipeline",
+  date = "2026-11-22",
+  roles = ["pm", "backend", "qa"],
+  review_body = "## Findings\\n\\n- F1: exports are built in three places.",
+  spec_body = "## Target\\n\\nOne export endpoint and one e2e matrix.",
+  pack_forbidden = ["placeholder text in shipped copy"],
+  merge_rule = "writers never merge; says\n\nGO in the MERGE line",
+  steps = [
+    { id = "G0", title = "export endpoint", role = "backend", paths = ["src/api", "tests/api"],
+      pass = "api tests green", fail = "any api test red or skipped" },
+    { id = "G1", title = "e2e matrix", role = "qa", paths = ["tests/e2e"],
+      pass = "matrix green and evidence filed", fail = "any case red or skipped",
+      depends_on = ["G0"] },
+  ],
+}""")
+PY
+printf '((import "./law.ncl") & (import "./intent-forbidden-ws2.ncl")).out\n' >"$gp/pack-forbidden-ws2.ncl"
+run "$work/out" "$skills/goal-pack/materialize.nu" "$gp/pack-forbidden-ws2.ncl" --vault "$gp/vault-forbidden-ws2" --facts "$gp/facts.json"
+gp_check fence-forbidden-ws2 "$work/out" 2 FENCE_FORBIDDEN
+[[ -z "$(ls -A "$gp/vault-forbidden-ws2" 2>/dev/null)" ]] || fail "goal-pack R15 ws2 wrote after refusal"
 cat >"$gp/intent-fence-control.ncl" <<'NCL'
 {
   product = "demo",

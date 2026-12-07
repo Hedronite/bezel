@@ -4,8 +4,9 @@
 
 use bezel_bridle::{
     decide_hook, hook_command, hook_on_text, hook_stdout, is_jev_bypass, match_pretool_class,
-    modes_from_env, parse_hook_event, pretool_hook_decision, pretool_stamp, CHECK_POLICY_ID,
-    GateVerdict, HookEvent, HookOut, LOOP_STOP_POLICY_ID, Modes, ROUTING_POLICY_ID,
+    modes_from_env, object_get_string, parse_hook_event, parse_json, pretool_hook_decision,
+    pretool_stamp, BridleHookMeta, JsonValue, CHECK_POLICY_ID, GateVerdict, HookEvent, HookOut,
+    LOOP_STOP_POLICY_ID, Modes, ROUTING_POLICY_ID,
 };
 
 #[test]
@@ -267,7 +268,35 @@ fn hook_command_matches_node_stdin_to_stdout_and_exit() {
     for (stdin, env, code, stdout) in rows {
         let (got_code, got) = hook_command(stdin, env);
         assert_eq!(got_code, code, "{stdin:?} {env:?}");
-        assert_eq!(got, stdout, "{stdin:?} {env:?}");
+        let got_json = parse_json(got.trim()).expect("hook json");
+        let exp_json = parse_json(stdout.trim()).expect("expected json");
+        let JsonValue::Object(got_obj) = got_json else {
+            panic!("hook root");
+        };
+        let JsonValue::Object(exp_obj) = exp_json else {
+            panic!("expected root");
+        };
+        assert_eq!(
+            object_get_string(&got_obj, "decision"),
+            object_get_string(&exp_obj, "decision")
+        );
+        assert_eq!(
+            object_get_string(&got_obj, "reason"),
+            object_get_string(&exp_obj, "reason")
+        );
+        assert!(
+            object_get_string(&got_obj, "lock_hash")
+                .is_some_and(|h| !h.is_empty()),
+            "{stdin:?} {env:?}"
+        );
+        let grounds = got_obj
+            .iter()
+            .find(|(k, _)| k == "grounds")
+            .and_then(|(_, v)| match v {
+                JsonValue::Array(a) => Some(!a.is_empty()),
+                _ => None,
+            });
+        assert_eq!(grounds, Some(true), "{stdin:?} {env:?}");
         assert!(!got.contains("\"decision\":\"allow\""));
     }
 }
@@ -278,14 +307,16 @@ fn hook_stdout_is_one_json_line_of_defer_or_deny() {
         decision: "defer",
         reason: "exec".to_string(),
         exit_code: 0,
+        bridle: BridleHookMeta::empty(),
     });
-    assert_eq!(defer, "{\"decision\":\"defer\",\"reason\":\"exec\"}\n");
+    assert!(defer.contains("\"decision\":\"defer\"") && defer.contains("\"lock_hash\""));
     let deny = hook_stdout(&HookOut {
         decision: "deny",
         reason: "jev choice=stop gate=\"hold\"".to_string(),
         exit_code: 2,
+        bridle: BridleHookMeta::empty(),
     });
-    assert_eq!(deny, "{\"decision\":\"deny\",\"reason\":\"jev choice=stop gate=\\\"hold\\\"\"}\n");
+    assert!(deny.contains("\"decision\":\"deny\"") && deny.contains("\"lock_hash\""));
 }
 
 #[test]

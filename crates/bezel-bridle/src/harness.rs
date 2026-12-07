@@ -2,7 +2,16 @@
 //! No client is constructed here.
 
 use crate::json::{object_get_object, object_get_string, parse_json, JsonValue};
-use crate::policy::{is_jev_bypass, pretool_hook_decision, pretool_stamp, GateVerdict, HookOut};
+use crate::lock::{
+    default_daily_lock, evaluate_tool_call, load_lock_file, merge_repo_lock, probe_git_worktree,
+    BridleLock, LockError, LockVerdict,
+};
+use crate::policy::{
+    is_jev_bypass, pretool_hook_decision, pretool_stamp, BridleHookMeta, GateVerdict, HookOut,
+};
+use crate::verdict::{BridleVerdict, EffectKind};
+use std::io::Write;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Modes {
@@ -52,18 +61,21 @@ pub fn parse_hook_event(text: &str) -> Result<HookEvent, &'static str> {
     let tool_name = object_get_string(&top, "toolName")
         .or_else(|| object_get_string(&top, "tool_name"))
         .unwrap_or_default();
+    let top_command = object_get_string(&top, "command").unwrap_or_default();
+    let top_path = object_get_string(&top, "path")
+        .or_else(|| object_get_string(&top, "file_path"))
+        .unwrap_or_default();
     let (command, path) = if let Some(nested) = object_get_object(&top, &["toolInput", "tool_input"]) {
-        let command = object_get_string(nested, "command").unwrap_or_default();
-        let path = object_get_string(nested, "path")
+        let nested_command = object_get_string(nested, "command").unwrap_or_default();
+        let nested_path = object_get_string(nested, "path")
             .or_else(|| object_get_string(nested, "file_path"))
             .unwrap_or_default();
-        (command, path)
+        (
+            if !nested_command.is_empty() { nested_command } else { top_command },
+            if !nested_path.is_empty() { nested_path } else { top_path },
+        )
     } else {
-        let command = object_get_string(&top, "command").unwrap_or_default();
-        let path = object_get_string(&top, "path")
-            .or_else(|| object_get_string(&top, "file_path"))
-            .unwrap_or_default();
-        (command, path)
+        (top_command, top_path)
     };
     Ok(HookEvent {
         tool_name,
@@ -77,6 +89,7 @@ fn secret_path_deny(policy_id: &str) -> HookOut {
         decision: "deny",
         reason: format!("jev choice=stop gate=hold policy={policy_id} detail=secret_path"),
         exit_code: 2,
+        bridle: BridleHookMeta::empty(),
     }
 }
 
@@ -85,6 +98,7 @@ fn law_defer(policy_id: &str) -> HookOut {
         decision: "defer",
         reason: format!("jev choice=continue gate=auto policy={policy_id}"),
         exit_code: 0,
+        bridle: BridleHookMeta::empty(),
     }
 }
 
@@ -112,23 +126,206 @@ fn uncertain(modes: &Modes) -> HookOut {
             decision: "deny",
             reason: "jev uncertain".to_string(),
             exit_code: 2,
+            bridle: BridleHookMeta::empty(),
         }
     } else {
         HookOut {
             decision: "defer",
             reason: "shadow".to_string(),
             exit_code: 0,
+            bridle: BridleHookMeta::empty(),
         }
+    }
+}
+
+fn hook_working_dir() -> PathBuf {
+    std::env::var("BEZEL_CWD")
+        .ok()
+        .map(PathBuf::from)
+        .and_then(|p| if p.as_os_str().is_empty() { None } else { Some(p) })
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")))
+}
+
+pub fn resolve_runtime_lock(bezel_lock_env: Option<&str>, cwd: &Path) -> Result<BridleLock, LockError> {
+    if let Some(path) = bezel_lock_env.map(str::trim).filter(|p| !p.is_empty()) {
+        return load_lock_file(Path::new(path));
+    }
+    let repo_lock = cwd.join(".bezel/lock.json");
+    if repo_lock.is_file() {
+        let overlay = load_lock_file(&repo_lock)?;
+        return merge_repo_lock(&default_daily_lock(), &overlay);
+    }
+    Ok(default_daily_lock())
+}
+
+fn lock_error_ground(err: &LockError) -> String {
+    match err {
+        LockError::Json(_) => "law:lock_error:json".to_string(),
+        LockError::Io(_) => "law:lock_error:io".to_string(),
+        LockError::Invalid(msg) => format!("law:lock_error:invalid:{msg}"),
+        LockError::NonMonotone(msg) => format!("law:lock_error:non_monotone:{msg}"),
+    }
+}
+
+fn bridle_meta_lock_error(err: &LockError) -> BridleHookMeta {
+    BridleHookMeta {
+        lock_hash: "invalid".to_string(),
+        bridle_verdict: "hold".to_string(),
+        effect_kind: "LockError".to_string(),
+        grounds: vec![lock_error_ground(err)],
+        steer: None,
+    }
+}
+
+fn bridle_verdict_label(v: BridleVerdict) -> &'static str {
+    match v {
+        BridleVerdict::Go => "go",
+        BridleVerdict::Check => "check",
+        BridleVerdict::Hold => "hold",
+    }
+}
+
+fn effect_kind_label(effect: EffectKind) -> &'static str {
+    match effect {
+        EffectKind::ReadSafe => "ReadSafe",
+        EffectKind::WriteInScope => "WriteInScope",
+        EffectKind::LocalCmdUnclear => "LocalCmdUnclear",
+        EffectKind::WriteOutOfScope => "WriteOutOfScope",
+        EffectKind::ExternalIrreversible => "ExternalIrreversible",
+        EffectKind::Secret => "Secret",
+    }
+}
+
+fn bridle_meta_from_verdict(lv: &LockVerdict) -> BridleHookMeta {
+    BridleHookMeta {
+        lock_hash: lv.lock_hash.clone(),
+        bridle_verdict: bridle_verdict_label(lv.verdict).to_string(),
+        effect_kind: effect_kind_label(lv.effect_kind).to_string(),
+        grounds: lv.grounds.clone(),
+        steer: if lv.steer.is_some() {
+            Some("Use Geode for secret access".to_string())
+        } else {
+            None
+        },
+    }
+}
+
+fn tool_class_for_event(tool_name: &str) -> &'static str {
+    pretool_stamp(tool_name)
+        .and_then(|row| row.class_id)
+        .unwrap_or("shell")
+}
+
+pub fn evaluate_hook_with_lock(
+    event: &HookEvent,
+    lock: &BridleLock,
+    cwd: &Path,
+) -> BridleHookMeta {
+    let in_git = probe_git_worktree(cwd);
+    let class = tool_class_for_event(&event.tool_name);
+    let lv = evaluate_tool_call(
+        lock,
+        class,
+        &event.path,
+        &event.command,
+        in_git,
+        true,
+    );
+    bridle_meta_from_verdict(&lv)
+}
+
+fn compute_bridle_meta(event: &HookEvent, modes: &Modes, cwd: &Path) -> BridleHookMeta {
+    let bezel_lock = std::env::var("BEZEL_LOCK").ok();
+    let lock_result = resolve_runtime_lock(bezel_lock.as_deref(), cwd);
+    if modes.bypass {
+        let hash = lock_result
+            .as_ref()
+            .ok()
+            .map(|lock| lock.lock_hash.clone())
+            .unwrap_or_else(|| "bypass".to_string());
+        return BridleHookMeta {
+            lock_hash: hash,
+            bridle_verdict: "check".to_string(),
+            effect_kind: "LocalCmdUnclear".to_string(),
+            grounds: vec!["law:bypass".to_string()],
+            steer: None,
+        };
+    }
+    match lock_result {
+        Err(err) => bridle_meta_lock_error(&err),
+        Ok(lock) => evaluate_hook_with_lock(event, &lock, cwd),
+    }
+}
+
+fn bridle_hold_blocks(out: &BridleHookMeta) -> bool {
+    out.bridle_verdict == "hold"
+        && (out.effect_kind == "Secret"
+            || out.effect_kind == "LockError"
+            || out.grounds.iter().any(|g| g.starts_with("law:forbidden:")))
+}
+
+fn apply_bridle_enforcement(out: &mut HookOut, modes: &Modes) {
+    if out.bridle.lock_hash == "invalid" {
+        if modes.honors || modes.law_honors {
+            out.decision = "deny";
+            out.exit_code = 2;
+            if !out.reason.contains("lock_invalid") {
+                out.reason = format!("jev choice=stop gate=hold detail=lock_invalid {}", out.reason);
+            }
+        } else {
+            out.decision = "defer";
+            out.exit_code = 0;
+        }
+        return;
+    }
+    if !bridle_hold_blocks(&out.bridle) {
+        return;
+    }
+    if modes.honors || modes.law_honors {
+        out.decision = "deny";
+        out.exit_code = 2;
+        if !out.reason.contains("detail=") {
+            out.reason = format!(
+                "jev choice=stop gate=hold detail=bridle_hold {}",
+                out.reason
+            );
+        }
+    }
+}
+
+fn append_shadow_log_line(line: &str) {
+    let path = std::env::var("BEZEL_SHADOW_LOG")
+        .or_else(|_| std::env::var("JEV_DECISION_LOG"))
+        .ok()
+        .filter(|p| !p.trim().is_empty());
+    let Some(path) = path else {
+        return;
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{line}");
     }
 }
 
 /// Same map as the Node hook. A decision other than defer or deny becomes uncertain.
 pub fn decide_hook(event: &HookEvent, modes: &Modes, verdict: Option<&GateVerdict>) -> HookOut {
+    let cwd = hook_working_dir();
+    let mut out = decide_hook_core(event, modes, verdict);
+    out.bridle = compute_bridle_meta(event, modes, &cwd);
+    apply_bridle_enforcement(&mut out, modes);
+    out
+}
+
+fn decide_hook_core(event: &HookEvent, modes: &Modes, verdict: Option<&GateVerdict>) -> HookOut {
     if modes.bypass {
         return HookOut {
             decision: "defer",
             reason: "bypass".to_string(),
             exit_code: 0,
+            bridle: BridleHookMeta::empty(),
         };
     }
     if event.tool_name.is_empty() {
@@ -140,6 +337,7 @@ pub fn decide_hook(event: &HookEvent, modes: &Modes, verdict: Option<&GateVerdic
             decision: "defer",
             reason: "unmatched".to_string(),
             exit_code: 0,
+            bridle: BridleHookMeta::empty(),
         };
     }
     if let Some(stamp) = stamp.as_ref() {
@@ -476,13 +674,36 @@ pub fn hook_on_text(text: &str, modes: &Modes, verdict: Option<&GateVerdict>) ->
     decide_hook(&event, modes, verdict)
 }
 
+fn hook_json_line(decision: &HookOut) -> String {
+    let decision_word = if decision.decision == "deny" { "deny" } else { "defer" };
+    let grounds: Vec<String> = decision
+        .bridle
+        .grounds
+        .iter()
+        .map(|g| json_escape(g))
+        .collect();
+    let steer = decision
+        .bridle
+        .steer
+        .as_ref()
+        .map(|s| json_escape(s))
+        .unwrap_or_else(|| "null".to_string());
+    format!(
+        "{{\"decision\":\"{decision_word}\",\"reason\":{},\"lock_hash\":{},\"bridle_verdict\":{},\"effect_kind\":{},\"grounds\":[{}],\"steer\":{}}}",
+        json_escape(&decision.reason),
+        json_escape(&decision.bridle.lock_hash),
+        json_escape(&decision.bridle.bridle_verdict),
+        json_escape(&decision.bridle.effect_kind),
+        grounds.join(","),
+        steer,
+    )
+}
+
 /// One JSON line. `decision` is `defer` or `deny`.
 pub fn hook_stdout(decision: &HookOut) -> String {
-    let decision_word = if decision.decision == "deny" { "deny" } else { "defer" };
-    format!(
-        "{{\"decision\":\"{decision_word}\",\"reason\":{}}}\n",
-        json_escape(&decision.reason)
-    )
+    let line = hook_json_line(decision);
+    append_shadow_log_line(&line);
+    format!("{line}\n")
 }
 
 fn json_escape(text: &str) -> String {

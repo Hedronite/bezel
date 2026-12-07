@@ -1454,13 +1454,51 @@ run "$work/out" "$skills/goal-pack/materialize.nu" "$gp/pack.ncl" --vault "$gp/v
 gp_check facts-wikilink "$work/out" 2 FACTS_INVALID
 run "$work/out" "$skills/goal-pack/materialize.nu" "$gp/pack.ncl" --vault "$gp/vault-facts-format" --facts "$gp_r15/facts-format.json"
 gp_check facts-format "$work/out" 2 FACTS_INVALID
-printf '{ merge_rule = "writers never merge; do not\nrun /goal in the MERGE line" }\n' >"$gp/v-merge-break.ncl"
-pack_of v-merge-break.ncl >"$gp/pack-merge-break.ncl"
+cat >"$gp/intent-forbidden-break.ncl" <<'NCL'
+{
+  product = "demo",
+  slug = "m1",
+  title = "export pipeline",
+  date = "2026-11-22",
+  roles = ["pm", "backend", "qa"],
+  review_body = "## Findings\n\n- F1: exports are built in three places.",
+  spec_body = "## Target\n\nOne export endpoint and one e2e matrix.",
+  pack_forbidden = ["placeholder text in shipped copy"],
+  merge_rule = "writers never merge; do not\nrun /goal in the MERGE line",
+  steps = [
+    { id = "G0", title = "export endpoint", role = "backend", paths = ["src/api", "tests/api"],
+      pass = "api tests green", fail = "any api test red or skipped" },
+    { id = "G1", title = "e2e matrix", role = "qa", paths = ["tests/e2e"],
+      pass = "matrix green and evidence filed", fail = "any case red or skipped",
+      depends_on = ["G0"] },
+  ],
+}
+NCL
+printf '((import "./law.ncl") & (import "./intent-forbidden-break.ncl")).out\n' >"$gp/pack-merge-break.ncl"
 run "$work/out" "$skills/goal-pack/materialize.nu" "$gp/pack-merge-break.ncl" --vault "$gp/vault-fence-forbidden" --facts "$gp/facts.json"
 gp_check fence-forbidden-break "$work/out" 2 FENCE_FORBIDDEN
 [[ -z "$(ls -A "$gp/vault-fence-forbidden" 2>/dev/null)" ]] || fail "goal-pack R15 forbidden wrote after refusal"
-printf '{ merge_rule = "writers never merge; tab" | std.string.replace "tab" "\t" }\n' >"$gp/v-merge-tab.ncl"
-pack_of v-merge-tab.ncl >"$gp/pack-merge-tab.ncl"
+cat >"$gp/intent-fence-control.ncl" <<'NCL'
+{
+  product = "demo",
+  slug = "m1",
+  title = "export pipeline",
+  date = "2026-11-22",
+  roles = ["pm", "backend", "qa"],
+  review_body = "## Findings\n\n- F1: exports are built in three places.",
+  spec_body = "## Target\n\nOne export endpoint and one e2e matrix.",
+  pack_forbidden = ["placeholder text in shipped copy"],
+  merge_rule = "writers	never merge",
+  steps = [
+    { id = "G0", title = "export endpoint", role = "backend", paths = ["src/api", "tests/api"],
+      pass = "api tests green", fail = "any api test red or skipped" },
+    { id = "G1", title = "e2e matrix", role = "qa", paths = ["tests/e2e"],
+      pass = "matrix green and evidence filed", fail = "any case red or skipped",
+      depends_on = ["G0"] },
+  ],
+}
+NCL
+printf '((import "./law.ncl") & (import "./intent-fence-control.ncl")).out\n' >"$gp/pack-merge-tab.ncl"
 run "$work/out" "$skills/goal-pack/materialize.nu" "$gp/pack-merge-tab.ncl" --vault "$gp/vault-fence-control" --facts "$gp/facts.json"
 gp_check fence-control "$work/out" 2 FENCE_CONTROL
 

@@ -48,7 +48,7 @@ pub use lock::{
 pub use sha256::{sha256_bytes, sha256_hex, sha256_prefixed};
 pub use json::{parse_json, JsonError, JsonValue, object_get_object, object_get_string};
 pub use harness::{
-    decide_hook, harness_config, hook_command, hook_on_text, hook_stdout, modes_from_env, parse_hook_event,
+    decide_hook, evaluate_hook_with_lock, harness_config, resolve_runtime_lock, hook_command, hook_on_text, hook_stdout, modes_from_env, parse_hook_event,
     smoke_decision_log, smoke_report, DecisionLog, HookEvent, Modes,
 };
 pub use loop_stop::{apply_loop_stop_thresholds, decide_loop_stop, missing_key_loop, LoopEnvelope, LoopStopDecision};
@@ -61,7 +61,7 @@ pub use router::{bash_no_key, route_writer_prompt};
 pub use policy::{
     apply_check_thresholds, apply_routing_thresholds, choice_family, hook_decision, is_jev_bypass,
     match_pretool_class, pretool_hook_decision, pretool_stamp, should_exec_agent, CheckBucket, GateVerdict,
-    HookOut, RouteDecision, SurfaceVerdict, AUTO_ALLOW, CHECK_POLICY_ID, CONCERN_FINDING, CONCERN_PARK,
+    BridleHookMeta, HookOut, RouteDecision, SurfaceVerdict, AUTO_ALLOW, CHECK_POLICY_ID, CONCERN_FINDING, CONCERN_PARK,
     KIND_MIN_CONFIDENCE, KIND_MIN_PROBABILITY, MAX_DIGEST_CHARS, MAX_HUNK_CHARS, LOOP_STOP_MIN_CONFIDENCE,
     LOOP_STOP_MIN_MARGIN, LOOP_STOP_MIN_PROBABILITY, LOOP_STOP_POLICY_ID, PRETOOL_MATCHER, ROUTING_POLICY_ID,
     WRITE_CODE_DENY_FLAGS,
@@ -1179,7 +1179,35 @@ mod tests {
         for (stdin, env, code, stdout) in rows {
             let (got_code, got) = hook_command(stdin, env);
             assert_eq!(got_code, code, "{stdin:?} {env:?}");
-            assert_eq!(got, stdout, "{stdin:?} {env:?}");
+            let got_json = parse_json(got.trim()).expect("hook json");
+            let exp_json = parse_json(stdout.trim()).expect("expected json");
+            let JsonValue::Object(got_obj) = got_json else {
+                panic!("hook root");
+            };
+            let JsonValue::Object(exp_obj) = exp_json else {
+                panic!("expected root");
+            };
+            assert_eq!(
+                object_get_string(&got_obj, "decision"),
+                object_get_string(&exp_obj, "decision")
+            );
+            assert_eq!(
+                object_get_string(&got_obj, "reason"),
+                object_get_string(&exp_obj, "reason")
+            );
+            assert!(
+                object_get_string(&got_obj, "lock_hash")
+                    .is_some_and(|h| !h.is_empty()),
+                "{stdin:?} {env:?}"
+            );
+            let grounds = got_obj
+                .iter()
+                .find(|(k, _)| k == "grounds")
+                .and_then(|(_, v)| match v {
+                    JsonValue::Array(a) => Some(!a.is_empty()),
+                    _ => None,
+                });
+            assert_eq!(grounds, Some(true), "{stdin:?} {env:?}");
         }
     }
 

@@ -147,10 +147,42 @@ impl GateVerdict {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BridleHookMeta {
+    pub lock_hash: String,
+    pub bridle_verdict: String,
+    pub effect_kind: String,
+    pub grounds: Vec<String>,
+    pub steer: Option<String>,
+}
+
+impl BridleHookMeta {
+    #[must_use]
+    pub fn empty() -> Self {
+        Self {
+            lock_hash: String::new(),
+            bridle_verdict: String::new(),
+            effect_kind: String::new(),
+            grounds: Vec::new(),
+            steer: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HookOut {
     pub decision: &'static str,
     pub reason: String,
     pub exit_code: i32,
+    pub bridle: BridleHookMeta,
+}
+
+fn hook_shell(decision: &'static str, reason: String, exit_code: i32) -> HookOut {
+    HookOut {
+        decision,
+        reason,
+        exit_code,
+        bridle: BridleHookMeta::empty(),
+    }
 }
 
 /// Shadow always execs. Active stop, escalate, and blocked do not.
@@ -178,21 +210,13 @@ fn surface_honors(surface: &Option<SurfaceVerdict>) -> bool {
 /// Map a gate verdict onto one hook decision. Never `allow`.
 pub fn pretool_hook_decision(verdict: &GateVerdict) -> HookOut {
     if verdict.bypass {
-        return HookOut {
-            decision: "defer",
-            reason: "bypass".to_string(),
-            exit_code: 0,
-        };
+        return hook_shell("defer", "bypass".to_string(), 0);
     }
     let permission_honors = surface_honors(&verdict.permission);
     let calls_honors = surface_honors(&verdict.calls);
     let mode_active = verdict.mode.eq_ignore_ascii_case("active");
     if !mode_active && !permission_honors && !calls_honors {
-        return HookOut {
-            decision: "defer",
-            reason: "shadow".to_string(),
-            exit_code: 0,
-        };
+        return hook_shell("defer", "shadow".to_string(), 0);
     }
 
     let mut choice = verdict.choice.clone().unwrap_or_else(|| "unclassified".to_string());
@@ -236,11 +260,7 @@ if perm_blocks || calls_blocks {
     let allows = !perm_blocks && !calls_blocks && loop_allows && allows_exec(&choice, &gate, false);
 
     if allows {
-        return HookOut {
-            decision: "defer",
-            reason: "exec".to_string(),
-            exit_code: 0,
-        };
+        return hook_shell("defer", "exec".to_string(), 0);
     }
 
     let policy_id = if !verdict.policy_id.is_empty() {
@@ -257,11 +277,11 @@ if perm_blocks || calls_blocks {
     } else {
         format!(" policy={policy_id}")
     };
-    HookOut {
-        decision: "deny",
-        reason: format!("jev choice={choice} gate={gate}{policy}"),
-        exit_code: 2,
-    }
+    hook_shell(
+        "deny",
+        format!("jev choice={choice} gate={gate}{policy}"),
+        2,
+    )
 }
 
 #[derive(Debug, Clone, PartialEq)]

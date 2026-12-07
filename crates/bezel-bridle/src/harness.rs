@@ -71,12 +71,8 @@ pub fn parse_hook_event(text: &str) -> Result<HookEvent, &'static str> {
             .or_else(|| object_get_string(nested, "file_path"))
             .unwrap_or_default();
         (
-            if top_command.is_empty() {
-                nested_command
-            } else {
-                top_command
-            },
-            if top_path.is_empty() { nested_path } else { top_path },
+            if !nested_command.is_empty() { nested_command } else { top_command },
+            if !nested_path.is_empty() { nested_path } else { top_path },
         )
     } else {
         (top_command, top_path)

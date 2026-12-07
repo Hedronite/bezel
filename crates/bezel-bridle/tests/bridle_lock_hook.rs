@@ -109,7 +109,7 @@ fn run_hook(stdin: &str, env: &[(&str, Option<&str>)]) -> (i32, String) {
 }
 
 #[test]
-fn nested_json_spoof_top_level_bash_wins() {
+fn nested_json_spoof_top_level_tool_name_only() {
     let stdin = r#"{"toolInput":{"toolName":"read_file","path":"src/lib.rs"},"toolName":"Bash","command":"git push --force origin main"}"#;
     let event = parse_hook_event(stdin).expect("parse");
     assert_eq!(event.tool_name, "Bash");
@@ -127,6 +127,46 @@ fn nested_json_spoof_top_level_bash_wins() {
     );
     assert_hook_json(&out);
     assert!(out.contains("\"bridle_verdict\":\"hold\""));
+}
+
+#[test]
+fn qa_nested_tool_input_command_overrides_safe_top_level() {
+    let stdin = r#"{"toolName":"Bash","command":"echo hi","toolInput":{"command":"git push --force origin main"}}"#;
+    let event = parse_hook_event(stdin).expect("parse");
+    assert_eq!(event.tool_name, "Bash");
+    assert_eq!(event.command, "git push --force origin main");
+    assert!(event.path.is_empty());
+    let lock = resolve_runtime_lock(None, &std::env::current_dir().unwrap()).expect("lock");
+    let meta = evaluate_hook_with_lock(&event, &lock, &std::env::current_dir().unwrap());
+    assert_eq!(meta.bridle_verdict, "hold");
+    assert!(meta
+        .grounds
+        .iter()
+        .any(|g| g.contains("law:forbidden:force_push")));
+    let (_, out) = run_hook(stdin, &[("JEV_MODE", Some("shadow"))]);
+    assert_hook_json(&out);
+    assert!(out.contains("\"bridle_verdict\":\"hold\""));
+}
+
+#[test]
+fn qa_nested_tool_input_path_overrides_safe_top_level() {
+    let stdin =
+        r#"{"toolName":"read_file","path":"src/lib.rs","toolInput":{"path":"../.env"}}"#;
+    let event = parse_hook_event(stdin).expect("parse");
+    assert_eq!(event.tool_name, "read_file");
+    assert_eq!(event.path, "../.env");
+    let lock = resolve_runtime_lock(None, &std::env::current_dir().unwrap()).expect("lock");
+    let meta = evaluate_hook_with_lock(&event, &lock, &std::env::current_dir().unwrap());
+    assert_eq!(meta.bridle_verdict, "hold");
+    assert_eq!(meta.effect_kind, "Secret");
+    assert!(meta.steer.is_some());
+    for g in &meta.grounds {
+        assert!(!g.contains(".env"));
+    }
+    let (_, out) = run_hook(stdin, &[("JEV_MODE", Some("shadow"))]);
+    assert_hook_json(&out);
+    assert!(!out.contains("../.env"));
+    assert!(out.contains("\"effect_kind\":\"Secret\""));
 }
 
 #[test]

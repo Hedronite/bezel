@@ -9,6 +9,8 @@ mod cli;
 mod facts;
 mod harness;
 mod json;
+mod lock;
+mod sha256;
 mod judge;
 mod loop_stop;
 mod permission;
@@ -38,6 +40,12 @@ pub use judge::{matches_recorded, recorded_answer, CHECK_JUDGE, MAIN_GATE, SHADO
 pub use verdict::{
     decide, BridleDecision, BridleVerdict, EffectKind, Findings, GateState, Judgment, Mode, Steer,
 };
+pub use lock::{
+    default_daily_lock, evaluate_tool_call, is_path_reversible, load_lock_file, match_forbidden_typed,
+    merge_repo_lock, matches_secret_lock, parse_lock_json, probe_git_worktree, ALLOWED_FORBIDDEN_TYPED,
+    BridleLock, LockError, LockVerdict, Reversibility, StepGate, LAW_FORBIDDEN_TYPED, LAW_SECRET_PATHS,
+};
+pub use sha256::{sha256_bytes, sha256_hex, sha256_prefixed};
 pub use json::{parse_json, JsonError, JsonValue, object_get_object, object_get_string};
 pub use harness::{
     decide_hook, harness_config, hook_command, hook_on_text, hook_stdout, modes_from_env, parse_hook_event,

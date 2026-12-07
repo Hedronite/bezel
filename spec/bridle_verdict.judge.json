@@ -1,5 +1,6 @@
 {
   "cap": 500,
+  "corpus_sha256": "ade35bb5b0b949b34fbe7538f8e9da86939388368f9e6ac06e76e5f397ed53cb",
   "examples": [
     "active_read_empty_seat_goes",
     "active_write_in_scope_empty_seat_goes",

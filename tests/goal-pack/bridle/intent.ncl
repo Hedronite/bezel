@@ -157,7 +157,7 @@
       decide Mode.Active EffectKind.LocalCmdUnclear findings GateState.Passed judgment = Verdict.Go) ∧
     ((findings = Findings.Empty ∨ judgment ≠ Judgment.AboveBar) →
       decide Mode.Active EffectKind.LocalCmdUnclear findings GateState.Passed judgment = Verdict.Check)
-"% },,
+"% },
     ],
     examples = [
       { id = "X1", name = "active_read_empty_seat_goes",
@@ -189,7 +189,7 @@ decide Mode.Shadow EffectKind.ReadSafe Findings.Clear GateState.Passed Judgment.
         lean = m%"
 decide Mode.Shadow EffectKind.Secret Findings.Empty GateState.Passed Judgment.Absent
   = Verdict.Hold
-"% },,
+"% },
     ],
     prose_only = [
       { id = "N1",
@@ -202,6 +202,7 @@ decide Mode.Shadow EffectKind.Secret Findings.Empty GateState.Passed Judgment.Ab
     corpus = {
       list_max = 0,
       cap = 500,
+      sha256 = "ade35bb5b0b949b34fbe7538f8e9da86939388368f9e6ac06e76e5f397ed53cb",
       out = "conformance/bridle_verdict.json",
     },
     ties = [

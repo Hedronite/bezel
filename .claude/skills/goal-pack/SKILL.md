@@ -99,6 +99,51 @@ may not claim the same path or a path prefix of another's. `roles` must
 include every step role and every role must be a lower-case identifier
 (`[a-z0-9][a-z0-9-]{0,63}`).
 
+## Optional `bridle` and `bridle_lock/v1`
+
+When `bridle` is null or omitted, every rendered file — including `goal.schema.json`
+and `goal.instance.json` — stays byte-identical to a pack without bridle. Set
+`bridle` only when you want a compiled `bridle_lock/v1` block on
+`goal.instance.json` and an optional `"bridle": { "type": "object" }` property on
+`goal.schema.json`.
+
+```nickel
+  bridle = {
+    seat = "writer",               # required; must be in roles
+    mode = "shadow",               # P4: only "shadow" is allowed
+    # harness, writable_paths, reversibility, step_gates, judge_profile, plugin_budgets
+  },
+  pack_secret_paths = ["secrets/*.token"],
+  pack_forbidden_typed = ["merge_red_ci"],
+```
+
+`writable_paths` defaults to the union of `steps[].paths` owned by `seat`. When
+set explicitly, every path must be relative ASCII, non-empty, free of `..`, and
+covered by that seat's step paths. `reversibility` may not weaken
+`require_git_worktree` or `exclude_git_dir` from their floor defaults.
+
+Monotone floor lists mirror `forbidden`:
+
+| Field | Owner | Law behavior |
+|---|---|---|
+| `secret_paths` | law floor | guarded by `list_floor` against `LAW_SECRET_PATHS` |
+| `org_secret_paths` | org overlay | plain array; concatenated |
+| `pack_secret_paths` | pack intent | plain array; concatenated |
+| `forbidden_typed` | law floor | guarded by `list_floor` against `LAW_FORBIDDEN_TYPED` |
+| `org_forbidden_typed` | org overlay | plain array; concatenated |
+| `pack_forbidden_typed` | pack intent | plain array; concatenated |
+
+`secret_paths_all` and `forbidden_typed_all` are the deduplicated concatenations.
+Dropping a floor entry — even with `| force` — is `LAYER_WEAKENED`. Every
+`forbidden_typed_all` id must be in the closed allowlist or the pack is
+`BRIDLE_INVALID`.
+
+The compiled JSON uses `schema_version = "bridle_lock/v1"`, carries
+`writable_paths`, `secret_paths`, `forbidden_typed`, the fixed `effect_table`,
+`reversibility`, `step_gates`, `judge_profile`, and `plugin_budgets`. Unknown
+`bridle` keys, bad types, control characters, or non-ASCII in bridle or list
+strings raise `BRIDLE_INVALID`.
+
 ## Optional `lean_spec`
 
 When `lean_spec` is null or omitted, the renderer is unchanged from packs
@@ -379,6 +424,7 @@ The same monotone rule holds for the other knobs: `fence_max` may tighten
 | `STANDING_WEAKENED` | standing rows S1–S4 were dropped |
 | `PHRASES_WEAKENED` | `forbidden_phrases` dropped a law phrase |
 | `LAYER_WEAKENED` | an additive list dropped an upper layer's entry |
+| `BRIDLE_INVALID` | `bridle`, `secret_paths`, or `forbidden_typed` broke the closed contract |
 | `OWNER_OVERLAP` | two writers claim the same path or a path prefix |
 | `OWNER_ROLE_UNDECLARED` | a step role is absent from `roles` |
 | `STEP_ID_DUP` | two steps share an id |

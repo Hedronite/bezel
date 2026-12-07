@@ -1,0 +1,56 @@
+{
+  "$id": "https://hedronite.local/fixture/schema/bridle-lock/goal.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "properties": {
+    "bridle": {
+      "type": "object"
+    },
+    "forbidden": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "id": {
+      "type": "string"
+    },
+    "sequence": {
+      "type": "array"
+    },
+    "squad": {
+      "type": "object"
+    },
+    "standing": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "status": {
+      "enum": [
+        "awaiting-approval",
+        "pinged",
+        "execution-authorized",
+        "done"
+      ]
+    },
+    "version": {
+      "type": "string"
+    },
+    "wiki": {
+      "$ref": "./wiki.schema.json"
+    }
+  },
+  "required": [
+    "id",
+    "version",
+    "status",
+    "wiki",
+    "squad",
+    "sequence",
+    "standing",
+    "forbidden"
+  ],
+  "title": "Goal pack schema for fixture bridle-lock",
+  "type": "object"
+}

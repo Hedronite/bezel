@@ -22,6 +22,173 @@ let uniq = fun arr =>
   std.array.fold_left (fun acc x => if std.array.elem x acc then acc else acc @ [x]) [] arr in
 let present = std.array.filter (fun x => x != null) in
 
+# ---------- bridle_lock/v1 (optional intent.bridle) ----------
+let LAW_SECRET_PATHS = [
+  ".env", ".env.*", "*.pem", ".p12", "*.key", "id_rsa", "id_ed25519",
+  ".aws/credentials", "credentials.json",
+] in
+let LAW_FORBIDDEN_TYPED = [
+  "push_main", "force_push", "secret_read", "secret_write", "rm_rf_root_or_home",
+] in
+let BRIDLE_FORBIDDEN_TYPED_IDS = [
+  "push_main", "force_push", "secret_read", "secret_write", "rm_rf_root_or_home",
+  "merge_red_ci", "push_tag", "publish_crate", "cargo_on_cockpit", "nix_on_cockpit",
+  "lean_on_cockpit", "touch_builder_vm", "add_cargo_dep", "eval_nickel_runtime",
+  "mutate_git_in_hook", "flip_live_on", "noreply_author", "private_name_leak",
+] in
+let BRIDLE_EFFECT_TABLE = {
+  ReadSafe = "law",
+  WriteInScope = "law_and_evidence",
+  LocalCmdUnclear = "law_evidence_and_judgment",
+  WriteOutOfScope = "check",
+  ExternalIrreversible = "check",
+  Secret = "hold_steer_geode",
+} in
+let BRIDLE_REV_DEFAULT = {
+  require_git_worktree = true,
+  exclude_git_dir = true,
+  require_clean_or_git_tracked = true,
+  checkpoint_required = false,
+} in
+let BRIDLE_ALLOWED_KEYS = [
+  "seat", "mode", "harness", "writable_paths", "reversibility",
+  "step_gates", "judge_profile", "plugin_budgets",
+] in
+let bridle_ascii_string_ok = fun label s =>
+  if std.typeof s != 'String then "BRIDLE_INVALID: %{label} must be a string"
+  else if std.string.contains "\n" s || std.string.contains "\r" s then
+    "BRIDLE_INVALID: %{label} holds a line break"
+  else if !(std.string.is_match "^(?:[\\x{20}-\\x{7e}])*$" s) then
+    "BRIDLE_INVALID: %{label} holds a control character or non-ASCII"
+  else null in
+let bridle_rel_path_ok = fun label p =>
+  present [
+    (bridle_ascii_string_ok label p),
+    (if len p == 0 then "BRIDLE_INVALID: %{label} must be a non-empty relative path" else null),
+    (if std.string.contains ".." p then "BRIDLE_INVALID: %{label} '%{p}' contains .." else null),
+    (if std.string.is_match "^/" p then "BRIDLE_INVALID: %{label} '%{p}' must be relative" else null),
+  ] in
+let bridle_path_list_ok = fun label xs =>
+  std.array.flat_map (fun p => bridle_rel_path_ok "%{label}" p) xs in
+let seat_harness_for = fun nf seat =>
+  let hits = std.array.filter (fun s =>
+    std.record.has_field "role" s && s.role == seat
+    && std.record.has_field "harness" s && std.typeof s.harness == 'String') nf.seats in
+  if std.array.length hits == 0 then "" else (std.array.at 0 hits).harness in
+let seat_owned_paths = fun seat steps =>
+  uniq (std.array.flat_map (fun s => if s.role == seat then s.paths else []) steps) in
+let path_covered_by = fun p owned =>
+  std.array.any (fun o => paths_collide p o) owned in
+let bridle_reversibility_violations = fun rev =>
+  if std.typeof rev != 'Record then ["BRIDLE_INVALID: reversibility must be a record"]
+  else
+    let fields = std.record.fields rev in
+    let bad = std.array.filter (fun k => !(std.array.elem k (std.record.fields BRIDLE_REV_DEFAULT))) fields in
+    present [
+      (if bad != [] then "BRIDLE_INVALID: reversibility unknown fields: %{join ", " bad}" else null),
+      (if std.record.has_field "require_git_worktree" rev && rev.require_git_worktree != true then
+        "BRIDLE_INVALID: reversibility.require_git_worktree must stay true" else null),
+      (if std.record.has_field "exclude_git_dir" rev && rev.exclude_git_dir != true then
+        "BRIDLE_INVALID: reversibility.exclude_git_dir must stay true" else null),
+    ] in
+let bridle_step_gate_violations = fun gates step_ids =>
+  if std.typeof gates != 'Array then ["BRIDLE_INVALID: step_gates must be an array"]
+  else std.array.flat_map (fun g =>
+    if std.typeof g != 'Record then ["BRIDLE_INVALID: step_gates entry must be a record"]
+    else
+      let gf = std.record.fields g in
+      let gbad = std.array.filter (fun k => !(std.array.elem k ["step", "kit", "tier"])) gf in
+      present [
+        (if gbad != [] then "BRIDLE_INVALID: step_gates unknown fields: %{join ", " gbad}" else null),
+        (if !(std.record.has_field "step" g) then "BRIDLE_INVALID: step_gates entry missing step" else null),
+        (if std.record.has_field "step" g && !(std.array.elem g.step step_ids) then
+          "BRIDLE_INVALID: step_gates step '%{g.step}' is not a declared step id" else null),
+        (if std.record.has_field "kit" g then bridle_ascii_string_ok "step_gates.kit" g.kit else null),
+        (if std.record.has_field "tier" g then bridle_ascii_string_ok "step_gates.tier" g.tier else null),
+      ]) gates in
+let forbidden_typed_allowlist_violations = fun ids =>
+  present (std.array.map (fun id =>
+    if std.array.elem id BRIDLE_FORBIDDEN_TYPED_IDS then null
+    else "BRIDLE_INVALID: forbidden_typed id '%{id}' is not in the closed allowlist") ids) in
+let bridle_violations = fun b roles steps nf secret_paths_all forbidden_typed_all =>
+  if std.typeof b != 'Record then ["BRIDLE_INVALID: bridle must be a record"]
+  else
+    let keys = std.record.fields b in
+    let unknown = std.array.filter (fun k => !(std.array.elem k BRIDLE_ALLOWED_KEYS)) keys in
+    let step_ids = std.array.map (fun s => s.id) steps in
+    let seat = if std.record.has_field "seat" b then b.seat else "" in
+    let owned = seat_owned_paths seat steps in
+    let mode = if std.record.has_field "mode" b then b.mode else "shadow" in
+    let writable_spec = std.record.has_field "writable_paths" b in
+    let writable = if writable_spec then b.writable_paths else owned in
+    let rev = if std.record.has_field "reversibility" b then b.reversibility else BRIDLE_REV_DEFAULT in
+    let gates = if std.record.has_field "step_gates" b then b.step_gates else [] in
+    let judge_profile = if std.record.has_field "judge_profile" b then b.judge_profile else "empty" in
+    let plugin_budgets = if std.record.has_field "plugin_budgets" b then b.plugin_budgets else {} in
+    (present [
+      (if unknown != [] then "BRIDLE_INVALID: bridle unknown fields: %{join ", " unknown}" else null),
+      (if !(std.record.has_field "seat" b) then "BRIDLE_INVALID: bridle.seat is required" else null),
+      (bridle_ascii_string_ok "bridle.seat" seat),
+      (if std.record.has_field "seat" b && !(std.array.elem seat roles) then
+        "BRIDLE_INVALID: bridle.seat '%{seat}' is not in roles" else null),
+      (bridle_ascii_string_ok "bridle.mode" mode),
+      (if mode != "shadow" then "BRIDLE_INVALID: bridle.mode must be shadow in P4" else null),
+      (if std.record.has_field "harness" b then bridle_ascii_string_ok "bridle.harness" b.harness else null),
+      (if writable_spec && std.typeof writable != 'Array then
+        "BRIDLE_INVALID: bridle.writable_paths must be an array" else null),
+    ])
+    @ (if writable_spec && std.typeof writable == 'Array then bridle_path_list_ok "writable_paths" writable else [])
+    @ (if writable_spec && std.typeof writable == 'Array then
+        std.array.flat_map (fun p =>
+          if path_covered_by p owned then [] else
+          ["BRIDLE_INVALID: writable_paths '%{p}' is not owned by seat '%{seat}' steps"])
+          writable
+      else [])
+    @ bridle_reversibility_violations rev
+    @ bridle_step_gate_violations gates step_ids
+    @ present [(if std.record.has_field "judge_profile" b then bridle_ascii_string_ok "judge_profile" judge_profile else null)]
+    @ (if std.record.has_field "plugin_budgets" b && std.typeof plugin_budgets != 'Record then
+        ["BRIDLE_INVALID: plugin_budgets must be a record"] else [])
+    @ forbidden_typed_allowlist_violations forbidden_typed_all
+    @ bridle_path_list_ok "secret_paths" secret_paths_all in
+let bridle_compile = fun b roles steps nf secret_paths_all forbidden_typed_all =>
+  let br_seat = b.seat in
+  let br_mode = if std.record.has_field "mode" b then b.mode else "shadow" in
+  let br_harness = if std.record.has_field "harness" b && b.harness != "" then b.harness
+    else seat_harness_for nf br_seat in
+  let br_owned = seat_owned_paths br_seat steps in
+  let br_writable = if std.record.has_field "writable_paths" b then b.writable_paths else br_owned in
+  let rev_in = if std.record.has_field "reversibility" b then b.reversibility else {} in
+  let br_rev = {
+    require_git_worktree =
+      if std.record.has_field "require_git_worktree" rev_in then rev_in.require_git_worktree
+      else BRIDLE_REV_DEFAULT.require_git_worktree,
+    exclude_git_dir =
+      if std.record.has_field "exclude_git_dir" rev_in then rev_in.exclude_git_dir
+      else BRIDLE_REV_DEFAULT.exclude_git_dir,
+    require_clean_or_git_tracked =
+      if std.record.has_field "require_clean_or_git_tracked" rev_in
+      then rev_in.require_clean_or_git_tracked
+      else BRIDLE_REV_DEFAULT.require_clean_or_git_tracked,
+    checkpoint_required =
+      if std.record.has_field "checkpoint_required" rev_in then rev_in.checkpoint_required
+      else BRIDLE_REV_DEFAULT.checkpoint_required,
+  } in
+  {
+    schema_version = "bridle_lock/v1",
+    mode = br_mode,
+    seat = br_seat,
+    harness = br_harness,
+    writable_paths = br_writable,
+    secret_paths = secret_paths_all,
+    forbidden_typed = forbidden_typed_all,
+    effect_table = BRIDLE_EFFECT_TABLE,
+    reversibility = br_rev,
+    step_gates = if std.record.has_field "step_gates" b then b.step_gates else [],
+    judge_profile = if std.record.has_field "judge_profile" b then b.judge_profile else "empty",
+    plugin_budgets = if std.record.has_field "plugin_budgets" b then b.plugin_budgets else {},
+  } in
+
 # ---------- lean_spec helpers (optional intent field) ----------
 let pow = fun base exp =>
   std.array.fold_left (fun acc _ => acc * base) 1 (std.array.replicate exp 0) in
@@ -979,6 +1146,7 @@ let PackValid = std.contract.custom (fun _label v =>
     @ std.array.map (fun i => "STEP_ID_INVALID: step id '%{i}' does not match ^G[0-9]+[a-z]?$") bad_ids
     @ std.array.map (fun r => "OWNER_ROLE_UNDECLARED: role %{r} owns a step but is not in roles") undeclared
     @ overlaps
+    @ (if v.bridle != null then bridle_violations v.bridle v.roles v.steps v.facts v.secret_paths_all v.forbidden_typed_all else [])
     @ (if v.lean_spec != null then lean_violations v.lean_spec v.steps else []) in
   if vs == [] then 'Ok v
   else 'Error {
@@ -1033,6 +1201,13 @@ let PackValid = std.contract.custom (fun _label v =>
   spec_body | String,
   # Optional Lean spec record (null keeps G0 render bytes unchanged).
   lean_spec | default = null,
+  bridle | default = null,
+  secret_paths | Array String | ListFloor LAW_SECRET_PATHS | default = LAW_SECRET_PATHS,
+  org_secret_paths | Array String | default = [],
+  pack_secret_paths | Array String | default = [],
+  forbidden_typed | Array String | ListFloor LAW_FORBIDDEN_TYPED | default = LAW_FORBIDDEN_TYPED,
+  org_forbidden_typed | Array String | default = [],
+  pack_forbidden_typed | Array String | default = [],
   # Live seat facts, supplied by `materialize.nu --facts` through a temporary
   # wrapper. The default keeps intents without facts byte-identical.
   facts | {
@@ -1059,6 +1234,8 @@ let PackValid = std.contract.custom (fun _label v =>
   seat_idle = fun s =>
     if std.record.has_field "idle_is_fail" s then s.idle_is_fail else true,
   forbidden_all = uniq (forbidden @ org_forbidden @ pack_forbidden),
+  secret_paths_all = uniq (secret_paths @ org_secret_paths @ pack_secret_paths),
+  forbidden_typed_all = uniq (forbidden_typed @ org_forbidden_typed @ pack_forbidden_typed),
   p_rel = "foundry/%{product}",
   hub_stem = if hub_case == 'upper then std.string.uppercase slug else slug,
   doc_rel = fun dir upper =>
@@ -1165,7 +1342,11 @@ let PackValid = std.contract.custom (fun _label v =>
     let ft = fence_text_for nf in let fm = fence_max in let fp = forbidden_phrases in
     let st = steps in let ro = roles in
     let ls0 = lean_spec in
-    { fence_text = ft, fence_max = fm, forbidden_phrases = fp, steps = st, roles = ro, facts = nf, lean_spec = ls0 },
+    let br0 = bridle in
+    let spa = secret_paths_all in
+    let fta = forbidden_typed_all in
+    { fence_text = ft, fence_max = fm, forbidden_phrases = fp, steps = st, roles = ro, facts = nf,
+      lean_spec = ls0, bridle = br0, secret_paths_all = spa, forbidden_typed_all = fta },
   view = view_for facts,
 
   # ---------- the export (interface proto-ncl-pack/v0) ----------
@@ -1221,22 +1402,25 @@ let PackValid = std.contract.custom (fun _label v =>
           required = std.record.fields wiki_vals,
           properties = std.record.map (fun _k v => { const = v }) wiki_vals,
         }),
-        f "schema/%{slug}/goal.schema.json" (json {
-          "$schema" = "https://json-schema.org/draft/2020-12/schema",
-          "$id" = schema_id "goal.schema.json",
-          title = "Goal pack schema for %{product} %{slug}",
-          type = "object",
-          required = ["id", "version", "status", "wiki", "squad", "sequence", "standing", "forbidden"],
-          properties = {
+        (let goal_schema_props = {
             id = { type = "string" }, version = { type = "string" },
             status = { enum = ["awaiting-approval", "pinged", "execution-authorized", "done"] },
             wiki = { "$ref" = "./wiki.schema.json" }, squad = { type = "object" },
             sequence = { type = "array" },
             standing = { type = "array", items = { type = "string" } },
             forbidden = { type = "array", items = { type = "string" } },
-          },
-        }),
-        f "schema/%{slug}/goal.instance.json" (json {
+          } in
+          let goal_schema_props2 = if bridle == null then goal_schema_props else
+            goal_schema_props & { bridle = { type = "object" } } in
+          f "schema/%{slug}/goal.schema.json" (json {
+          "$schema" = "https://json-schema.org/draft/2020-12/schema",
+          "$id" = schema_id "goal.schema.json",
+          title = "Goal pack schema for %{product} %{slug}",
+          type = "object",
+          required = ["id", "version", "status", "wiki", "squad", "sequence", "standing", "forbidden"],
+          properties = goal_schema_props2,
+        })),
+        (let goal_instance_core = {
           "$schema" = "./goal.schema.json",
           id = "%{std.string.uppercase product}-%{std.string.uppercase slug}-GOAL",
           version = "1.0.0",
@@ -1261,7 +1445,12 @@ let PackValid = std.contract.custom (fun _label v =>
           sequence = std.array.map (fun s => { step = s.id, ids = [s.id], owner = s.role, depends_on = s.depends_on }) steps,
           standing = std.array.map (fun r => r.id) the_standing,
           forbidden = forbidden_all,
-        }),
+        } in
+        let goal_instance_doc = if checked.bridle == null then goal_instance_core else
+          goal_instance_core & {
+            bridle = bridle_compile checked.bridle checked.roles checked.steps nf secret_paths_all forbidden_typed_all,
+          } in
+        f "schema/%{slug}/goal.instance.json" (json goal_instance_doc)),
         f "schema/%{slug}/README.md" (
           fm { title = "Schema README - %{product} %{slug}", type = "foundry-doc", status = "spec-locked",
                extra = [{ k = "parent", v = link wl.hub }], refs = [wl.goal, wl.spec],

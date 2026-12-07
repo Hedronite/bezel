@@ -1,0 +1,50 @@
+{
+  "$schema": "./goal.schema.json",
+  "forbidden": [
+    "pushing main",
+    "force-push",
+    "merging on red CI"
+  ],
+  "id": "FIXTURE-SMALL-GOAL",
+  "sequence": [
+    {
+      "depends_on": [],
+      "ids": [
+        "G0"
+      ],
+      "owner": "qa",
+      "step": "G0"
+    }
+  ],
+  "squad": {
+    "captured": "",
+    "idle_is_fail": true,
+    "recon": "unverified",
+    "seats": [
+      {
+        "idle_is_fail": true,
+        "role": "qa",
+        "writes": true
+      }
+    ],
+    "workspace": ""
+  },
+  "standing": [
+    "S1",
+    "S2",
+    "S3",
+    "S4"
+  ],
+  "status": "awaiting-approval",
+  "version": "1.0.0",
+  "wiki": {
+    "brief_qa": "[[foundry/fixture/briefs/small-qa]]",
+    "checklist": "[[foundry/fixture/CHECKLIST-small]]",
+    "goal": "[[foundry/fixture/GOAL-small]]",
+    "hub": "[[foundry/fixture/small]]",
+    "review": "[[foundry/fixture/REVIEW-small]]",
+    "rubric": "[[foundry/fixture/RUBRIC-small]]",
+    "spec": "[[foundry/fixture/SPEC-small]]",
+    "status": "[[foundry/fixture/STATUS]]"
+  }
+}

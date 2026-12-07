@@ -1,0 +1,1 @@
+{ secret_paths | force = [".env"] }

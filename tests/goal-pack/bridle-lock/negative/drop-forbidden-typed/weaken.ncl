@@ -1,0 +1,1 @@
+{ forbidden_typed | force = ["push_main"] }

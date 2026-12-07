@@ -1865,6 +1865,25 @@ if "merge_red_ci" not in (bridle.get("forbidden_typed") or []):
     raise SystemExit("pack_forbidden_typed not in compiled forbidden_typed")
 PY
 
+cat >"$work/bridle-lock-facts.json" <<'JSON'
+{"seats":[{"role":"writer","harness":"cursor"},{"role":"qa"}]}
+JSON
+gp_bl_v="$work/gp-bridle-facts"
+rm -rf "$gp_bl_v"
+run "$work/out" "$skills/goal-pack/materialize.nu" "$gp_bl/positive/pack.ncl" --vault "$gp_bl_v" --facts "$work/bridle-lock-facts.json" --nickel "$nickel"
+gp_check bridle-lock-facts "$work/out" 0
+python3 - "$gp_bl_v" <<'PY'
+import json, pathlib, sys
+inst_path = next(pathlib.Path(sys.argv[1]).rglob("goal.instance.json"))
+inst = json.loads(inst_path.read_text(encoding="utf-8"))
+squad_h = next(s["harness"] for s in inst["squad"]["seats"] if s["role"] == "writer")
+bridle_h = (inst.get("bridle") or {}).get("harness")
+if squad_h != "cursor":
+    raise SystemExit(f"squad writer harness {squad_h!r} != cursor")
+if bridle_h != squad_h:
+    raise SystemExit(f"bridle.harness {bridle_h!r} != squad seat harness {squad_h!r}")
+PY
+
 while IFS='|' read -r dir code detail; do
   gp_bridle_neg "$dir" "$gp_bl/negative/$dir/pack.ncl" "$code" "$detail"
 done <<'ROWS'

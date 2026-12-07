@@ -70,11 +70,14 @@ let bridle_rel_path_ok = fun label p =>
   ] in
 let bridle_path_list_ok = fun label xs =>
   std.array.flat_map (fun p => bridle_rel_path_ok "%{label}" p) xs in
-let seat_harness_for = fun nf seat =>
+let seat_harness_for = fun fx roles seat =>
+  let seats = if std.record.has_field "seats" fx then fx.seats else [] in
   let hits = std.array.filter (fun s =>
-    std.record.has_field "role" s && s.role == seat
-    && std.record.has_field "harness" s && std.typeof s.harness == 'String') nf.seats in
-  if std.array.length hits == 0 then "" else (std.array.at 0 hits).harness in
+    std.record.has_field "role" s && s.role == seat && std.array.elem s.role roles) seats in
+  if std.array.length hits == 0 then ""
+  else
+    let s = std.array.at 0 hits in
+    if std.record.has_field "harness" s then s.harness else "" in
 let seat_owned_paths = fun seat steps =>
   uniq (std.array.flat_map (fun s => if s.role == seat then s.paths else []) steps) in
 let path_covered_by = fun p owned =>
@@ -165,11 +168,11 @@ let bridle_violations = fun b roles steps nf secret_paths_all forbidden_typed_al
         ["BRIDLE_INVALID: plugin_budgets must be a record"] else [])
     @ forbidden_typed_allowlist_violations forbidden_typed_all
     @ bridle_path_list_ok "secret_paths" secret_paths_all in
-let bridle_compile = fun b roles steps nf secret_paths_all forbidden_typed_all =>
+let bridle_compile = fun b roles steps fx secret_paths_all forbidden_typed_all =>
   let br_seat = b.seat in
   let br_mode = if std.record.has_field "mode" b then b.mode else "shadow" in
   let br_harness = if std.record.has_field "harness" b && b.harness != "" then b.harness
-    else seat_harness_for nf br_seat in
+    else seat_harness_for fx roles br_seat in
   let br_owned = seat_owned_paths br_seat steps in
   let br_writable = if std.record.has_field "writable_paths" b then b.writable_paths else br_owned in
   let rev_in = if std.record.has_field "reversibility" b then b.reversibility else {} in
@@ -1462,7 +1465,7 @@ let PackValid = std.contract.custom (fun _label v =>
         } in
         let goal_instance_doc = if checked.bridle == null then goal_instance_core else
           goal_instance_core & {
-            bridle = bridle_compile checked.bridle checked.roles checked.steps nf secret_paths_all forbidden_typed_all,
+            bridle = bridle_compile checked.bridle checked.roles checked.steps fx secret_paths_all forbidden_typed_all,
           } in
         f "schema/%{slug}/goal.instance.json" (json goal_instance_doc)),
         f "schema/%{slug}/README.md" (

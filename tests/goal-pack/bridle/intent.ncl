@@ -197,7 +197,7 @@ decide Mode.Shadow EffectKind.Secret Findings.Empty GateState.Passed Judgment.Ab
         why = "Steer hints, lock hashes, and grounds formatting are wrapper metadata outside the finite verdict core." },
       { id = "N2",
         says = "A typed forbidden rule match maps to Blocking findings before decide runs.",
-        why = "Forbidden rule matching happens in lock.rs over command and path strings outside the finite enum domain." },,
+        why = "Forbidden rule matching happens in lock.rs over command and path strings outside the finite enum domain." },
     ],
     corpus = {
       list_max = 0,

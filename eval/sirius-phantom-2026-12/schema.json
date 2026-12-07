@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://hedronite.dev/schemas/sirius-phantom-stage-a-row.v1.json",
+  "title": "Sirius x Phantom Stage A JSONL Row (v1)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "run_id",
+    "repo",
+    "commit",
+    "lang",
+    "bucket",
+    "case_id",
+    "expected_mode",
+    "arm",
+    "mode",
+    "tool_versions",
+    "toolchain",
+    "exit_code",
+    "timed_out",
+    "latency_ms",
+    "stdout_bytes",
+    "claimed_exact",
+    "abstained",
+    "provenance",
+    "escalated",
+    "escalation_reasons",
+    "callers_found",
+    "expected_count",
+    "tp",
+    "fp",
+    "fn",
+    "precision",
+    "recall",
+    "exact_set_pass",
+    "false_confidence",
+    "safe_abstention",
+    "error_code"
+  ],
+  "properties": {
+    "run_id": { "type": "string" },
+    "repo": { "type": "string" },
+    "commit": { "type": "string", "minLength": 7 },
+    "lang": { "type": "string", "enum": ["rust", "go", "typescript"] },
+    "bucket": {
+      "type": "string",
+      "enum": ["clean_direct", "semantic_wall", "broken_tree", "edit_verify"]
+    },
+    "case_id": { "type": "string" },
+    "expected_mode": {
+      "type": "string",
+      "enum": ["exact", "exact_or_abstain"]
+    },
+    "arm": { "type": "string", "enum": ["rg", "phantom", "sirius", "hybrid"] },
+    "mode": { "type": "string", "enum": ["cold", "warm", "na"] },
+    "tool_versions": {
+      "type": "object",
+      "properties": {
+        "fract": { "type": ["string", "null"] },
+        "fract_sha": { "type": ["string", "null"] },
+        "sirius": { "type": ["string", "null"] },
+        "sirius_typescript": { "type": ["string", "null"] },
+        "rg": { "type": ["string", "null"] }
+      },
+      "additionalProperties": true
+    },
+    "toolchain": {
+      "type": "object",
+      "properties": {
+        "rustc": { "type": ["string", "null"] },
+        "rust_analyzer": { "type": ["string", "null"] },
+        "go": { "type": ["string", "null"] },
+        "node": { "type": ["string", "null"] },
+        "typescript": { "type": ["string", "null"] }
+      },
+      "additionalProperties": true
+    },
+    "exit_code": { "type": ["integer", "null"] },
+    "timed_out": { "type": "boolean" },
+    "latency_ms": { "type": "integer", "minimum": 0 },
+    "index_ms": { "type": ["integer", "null"], "minimum": 0 },
+    "query_ms": { "type": ["integer", "null"], "minimum": 0 },
+    "phase1_ms": { "type": ["integer", "null"], "minimum": 0 },
+    "phase2_ms": { "type": ["integer", "null"], "minimum": 0 },
+    "sirius_cold_start_ms": { "type": ["integer", "null"], "minimum": 0 },
+    "stdout_bytes": { "type": "integer", "minimum": 0 },
+    "claimed_exact": { "type": "boolean" },
+    "abstained": { "type": "boolean" },
+    "provenance": { "type": ["string", "null"] },
+    "escalated": { "type": "boolean" },
+    "escalation_reasons": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "callers_found": { "type": "integer", "minimum": 0 },
+    "expected_count": { "type": "integer", "minimum": 0 },
+    "tp": { "type": "integer", "minimum": 0 },
+    "fp": { "type": "integer", "minimum": 0 },
+    "fn": { "type": "integer", "minimum": 0 },
+    "precision": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+    "recall": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+    "exact_set_pass": { "type": "boolean" },
+    "false_confidence": { "type": "boolean" },
+    "safe_abstention": { "type": "boolean" },
+    "error_code": { "type": ["string", "null"] },
+    "extra": { "type": "object" }
+  }
+}

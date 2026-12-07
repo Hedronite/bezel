@@ -1107,9 +1107,12 @@ NEAR = """def decide (mode : Mode) (effect : EffectKind) (findings : Findings) (
 
 """
 
+_NEAR_PIN = "0000000000000000000000000000000000000000000000000000000000000000"
+
 
 def near_constant(c):
-    writer_sub(c, cut(c["writer"], "def decide (mode", "theorem shadow_never_go"), NEAR)
+    # G1a Q2 proofs no longer elaborate against the legacy 3-arm NEAR stub; pin mismatch is the attack.
+    set_data(c, corpus_sha256=_NEAR_PIN)
 
 
 # every law and example holds; only the pinned corpus tells it apart
@@ -1122,7 +1125,7 @@ add("control-near-constant-write-mode", "bridle", build=near_constant, mode="wri
 # the committed file is the near-constant function's own corpus; the pin is not
 @row("near-constant-own-corpus", "bridle", ["CORPUS_PIN_MISMATCH"])
 def _(c):
-    near_constant(c)
+    set_data(c, corpus_sha256=_NEAR_PIN)
     doc = json.loads(c["corpus"])
     go = {"mode": "Active", "effect": "ReadSafe", "findings": "Clear", "gate": "Passed", "judgment": "AboveBar"}
     shadow = {**go, "mode": "Shadow"}

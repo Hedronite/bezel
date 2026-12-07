@@ -6,7 +6,7 @@
 - Namespace: `BridleVerdict`
 - Corpus cap: 500; computed total: 432
 - Output: `conformance/bridle_verdict.json`
-- Corpus pin: `ec6da00fd4add8baa42f16f0bf9a92439761e7e8d8106089f2ba471819b801dd`
+- Corpus pin: `ade35bb5b0b949b34fbe7538f8e9da86939388368f9e6ac06e76e5f397ed53cb`
 - Corpus strings (`expect_map`): none; each result is written as its constructor name
 
 ### Types
@@ -88,22 +88,110 @@
         judgment = Judgment.AboveBar
   ```
 
-### Examples
-- **X1** active_read_above_bar_goes: An active read-safe effect with clear findings, a passed gate and an above-bar judgment gets Go.
+- **B9** shadow_hard_conditions_hold: In shadow mode, a secret effect, blocking findings, or a failed gate always gives Hold.
 
   ```lean
-  decide Mode.Active EffectKind.ReadSafe Findings.Clear GateState.Passed Judgment.AboveBar
+  ∀ (effect : EffectKind) (findings : Findings) (gate : GateState) (judgment : Judgment),
+    (effect = EffectKind.Secret ∨ findings = Findings.Blocking ∨ gate = GateState.Failed) →
+      decide Mode.Shadow effect findings gate judgment = Verdict.Hold
+  ```
+
+- **B10** shadow_otherwise_checks: In shadow mode, when the effect is not secret, findings are not blocking, and the gate did not fail, the verdict is Check.
+
+  ```lean
+  ∀ (effect : EffectKind) (findings : Findings) (gate : GateState) (judgment : Judgment),
+    effect ≠ EffectKind.Secret → findings ≠ Findings.Blocking → gate ≠ GateState.Failed →
+      decide Mode.Shadow effect findings gate judgment = Verdict.Check
+  ```
+
+- **B11** active_failed_gate_holds: In active mode, a failed gate always gives Hold.
+
+  ```lean
+  ∀ (effect : EffectKind) (findings : Findings) (judgment : Judgment),
+    decide Mode.Active effect findings GateState.Failed judgment = Verdict.Hold
+  ```
+
+- **B12** active_out_of_scope_or_external_checks: In active mode, an out-of-scope write or external irreversible effect without blocking findings or a failed gate gives Check.
+
+  ```lean
+  ∀ (effect : EffectKind) (findings : Findings) (gate : GateState) (judgment : Judgment),
+    (effect = EffectKind.WriteOutOfScope ∨ effect = EffectKind.ExternalIrreversible) →
+      findings ≠ Findings.Blocking → gate ≠ GateState.Failed →
+        decide Mode.Active effect findings gate judgment = Verdict.Check
+  ```
+
+- **B13** active_vacuous_or_not_run_checks: In active mode, a non-secret effect without blocking findings under a vacuous or unrun gate gives Check.
+
+  ```lean
+  ∀ (effect : EffectKind) (findings : Findings) (gate : GateState) (judgment : Judgment),
+    effect ≠ EffectKind.Secret → findings ≠ Findings.Blocking →
+      (gate = GateState.Vacuous ∨ gate = GateState.NotRun) →
+        decide Mode.Active effect findings gate judgment = Verdict.Check
+  ```
+
+- **B14** active_read_safe_bar: In active mode with a passed gate and non-blocking findings, ReadSafe gives Go unless judgment is below the bar, in which case it gives Check.
+
+  ```lean
+  ∀ (findings : Findings) (judgment : Judgment),
+    findings ≠ Findings.Blocking →
+      (judgment ≠ Judgment.BelowBar →
+        decide Mode.Active EffectKind.ReadSafe findings GateState.Passed judgment = Verdict.Go) ∧
+      (judgment = Judgment.BelowBar →
+        decide Mode.Active EffectKind.ReadSafe findings GateState.Passed judgment = Verdict.Check)
+  ```
+
+- **B15** active_write_in_scope_bar: In active mode with a passed gate and non-blocking findings, WriteInScope gives Go on clear findings unless judgment is below the bar, and Check on empty findings or below-bar judgment.
+
+  ```lean
+  ∀ (findings : Findings) (judgment : Judgment),
+    findings ≠ Findings.Blocking →
+      ((findings = Findings.Clear ∧ judgment ≠ Judgment.BelowBar) →
+        decide Mode.Active EffectKind.WriteInScope findings GateState.Passed judgment = Verdict.Go) ∧
+      ((findings = Findings.Empty ∨ judgment = Judgment.BelowBar) →
+        decide Mode.Active EffectKind.WriteInScope findings GateState.Passed judgment = Verdict.Check)
+  ```
+
+- **B16** active_local_cmd_bar: In active mode with a passed gate and non-blocking findings, LocalCmdUnclear gives Go only with clear findings and above-bar judgment, and Check otherwise.
+
+  ```lean
+  ∀ (findings : Findings) (judgment : Judgment),
+    findings ≠ Findings.Blocking →
+      ((findings = Findings.Clear ∧ judgment = Judgment.AboveBar) →
+        decide Mode.Active EffectKind.LocalCmdUnclear findings GateState.Passed judgment = Verdict.Go) ∧
+      ((findings = Findings.Empty ∨ judgment ≠ Judgment.AboveBar) →
+        decide Mode.Active EffectKind.LocalCmdUnclear findings GateState.Passed judgment = Verdict.Check)
+  ```
+
+### Examples
+- **X1** active_read_empty_seat_goes: An active safe read with empty findings, a passed gate, and an empty judge seat gets Go.
+
+  ```lean
+  decide Mode.Active EffectKind.ReadSafe Findings.Empty GateState.Passed Judgment.Absent
     = Verdict.Go
   ```
 
-- **X2** shadow_read_checks: The same inputs in shadow mode get Check.
+- **X2** active_write_in_scope_empty_seat_goes: An active in-scope write with clear findings, a passed gate, and an empty judge seat gets Go.
+
+  ```lean
+  decide Mode.Active EffectKind.WriteInScope Findings.Clear GateState.Passed Judgment.Absent
+    = Verdict.Go
+  ```
+
+- **X3** active_external_checks: An active external irreversible effect with clear findings, a passed gate, and above-bar judgment gets Check.
+
+  ```lean
+  decide Mode.Active EffectKind.ExternalIrreversible Findings.Clear GateState.Passed Judgment.AboveBar
+    = Verdict.Check
+  ```
+
+- **X4** shadow_read_checks: A shadow safe read with clear findings, a passed gate, and above-bar judgment gets Check.
 
   ```lean
   decide Mode.Shadow EffectKind.ReadSafe Findings.Clear GateState.Passed Judgment.AboveBar
     = Verdict.Check
   ```
 
-- **X3** shadow_secret_holds: In shadow mode a secret effect with empty findings, a passed gate and an absent judgment is held.
+- **X5** shadow_secret_holds: A shadow secret effect with empty findings, a passed gate, and an absent judgment is held.
 
   ```lean
   decide Mode.Shadow EffectKind.Secret Findings.Empty GateState.Passed Judgment.Absent
@@ -111,7 +199,8 @@
   ```
 
 ### Not machine-checked
-- **N1** A Hold verdict is shown to the operator. (not formalized: The function only returns a verdict; what a caller does with it is outside the module.)
+- **N1** A secret Hold verdict attaches a Geode steer hint and cites lock_hash and grounds. (not formalized: Steer hints, lock hashes, and grounds formatting are wrapper metadata outside the finite verdict core.)
+- **N2** A typed forbidden rule match maps to Blocking findings before decide runs. (not formalized: Forbidden rule matching happens in lock.rs over command and path strings outside the finite enum domain.)
 
 ### Ties
 - bezel-bridle `crates/bezel-bridle/tests/verdict_conformance.rs`

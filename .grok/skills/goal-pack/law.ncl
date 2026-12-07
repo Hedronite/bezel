@@ -117,6 +117,10 @@ let holds_comment = std.string.is_match "(?s)^.*(<!--|%%).*$" in
 let no_line_break = std.string.is_match
   "^[^\\n\\r\\x{b}\\x{c}\\x{85}\\x{2028}\\x{2029}]*$" in
 let no_code_fence = std.string.is_match "^(?:`{0,2}[^`])*`{0,2}$" in
+# wikilink opener: anchored so grapheme joins cannot drop a second '['
+let no_wikilink_opener = std.string.is_match "^([^\\[]|\\[[^\\[])*$" in
+let norm_ws = fun s =>
+  std.string.replace_regex "[ \\t\\r\\n]+" " " (std.string.lowercase s) in
 # all Lean text: printable ASCII except the double quote, newline, and these
 # symbols. With nothing else, each code point is its own grapheme, so the token
 # checks below see every character.
@@ -920,7 +924,6 @@ let Step = {
 # ---------- whole-pack contract: reports every violation at once ----------
 let PackValid = std.contract.custom (fun _label v =>
   let fence = v.fence_text in
-  let lower = std.string.lowercase fence in
   let ids = std.array.map (fun s => s.id) v.steps in
   let dup_ids = uniq (std.array.filter
     (fun i => std.array.length (std.array.filter (fun j => j == i) ids) > 1) ids) in
@@ -950,22 +953,26 @@ let PackValid = std.contract.custom (fun _label v =>
     (if std.record.has_field "workspace" s then s.workspace else null),
     (if std.record.has_field "captured" s then s.captured else null),
   ] in
-  let bad_text = fun x => std.typeof x == 'String && (
-    std.string.contains "\n" x || std.string.contains "\r" x ||
-    std.string.contains "```" x || std.string.contains "[[" x) in
+  let fact_bad = fun x =>
+    if std.typeof x != 'String then false else
+    !(no_line_break x) || !(no_code_fence x) || !(no_format x) || !(no_ignorable x)
+    || holds_comment x || !(no_wikilink_opener x) in
   let raw_facts = [v.facts.occupancy, v.facts.workspace, v.facts.captured]
     @ std.array.flat_map seat_texts v.facts.seats in
-  let bad_facts = std.array.filter bad_text raw_facts in
+  let bad_facts = std.array.filter fact_bad raw_facts in
+  let fence_norm = norm_ws fence in
   let vs = present [
       (if len fence > v.fence_max
        then "FENCE_OVER_CAP: goal fence is %{num (len fence)} chars (cap %{num v.fence_max})" else null),
-      (if std.string.is_match "^[\\x00-\\x7F]*$" fence then null
+      (if std.string.is_match "^(?:[\\x{20}-\\x{7e}]|\\n)*$" fence then null
+       else if std.string.is_match "^[\\x{00}-\\x{7F}]*$" fence
+       then "FENCE_CONTROL: goal fence holds an ASCII control character"
        else "FENCE_NON_ASCII: goal fence holds a non-ASCII character"),
       (if std.array.length bad_facts == 0 then null
        else "FACTS_INVALID: seat or recon text contains a newline, triple backtick, or wikilink opener"),
     ]
     @ std.array.flat_map
-        (fun p => if std.string.contains (std.string.lowercase p) lower
+        (fun p => if std.string.contains (norm_ws p) fence_norm
                   then ["FENCE_FORBIDDEN: goal fence contains '%{p}'"] else [])
         v.forbidden_phrases
     @ std.array.map (fun i => "STEP_ID_DUP: step id %{i} appears more than once") dup_ids

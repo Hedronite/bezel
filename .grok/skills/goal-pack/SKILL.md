@@ -373,6 +373,7 @@ The same monotone rule holds for the other knobs: `fence_max` may tighten
 |---|---|
 | `FENCE_OVER_CAP` | rendered GOAL fence exceeds `fence_max` (default 3,800) |
 | `FENCE_NON_ASCII` | fence holds a non-ASCII character |
+| `FENCE_CONTROL` | fence holds an ASCII control character other than newline |
 | `FENCE_FORBIDDEN` | fence repeats a forbidden phrase (`do not run /goal`, `says GO`) |
 | `FENCE_CAP_WEAKENED` | an overlay raises `fence_max` above the law cap |
 | `STANDING_WEAKENED` | standing rows S1–S4 were dropped |

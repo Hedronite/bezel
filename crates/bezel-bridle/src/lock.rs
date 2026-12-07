@@ -120,7 +120,21 @@ fn strip_slash(p: &str) -> &str {
     }
 }
 
+fn path_blocked_from_writable_scope(path: &str) -> bool {
+    if path.contains("..") {
+        return true;
+    }
+    let normalized = normalize_path(path);
+    if normalized.is_empty() {
+        return false;
+    }
+    is_git_internal(&normalized)
+}
+
 fn path_covered_by(p: &str, owned: &[String]) -> bool {
+    if path_blocked_from_writable_scope(p) {
+        return false;
+    }
     let normalized = normalize_path(p);
     let p2 = strip_slash(&normalized);
     if p2.is_empty() {
@@ -129,9 +143,6 @@ fn path_covered_by(p: &str, owned: &[String]) -> bool {
     for o in owned {
         let o2 = strip_slash(o);
         if o2 == "." {
-            if is_git_internal(&p2) {
-                continue;
-            }
             return true;
         }
         if p2 == o2 || p2.starts_with(&format!("{o2}/")) {
@@ -475,8 +486,51 @@ fn canonical_effect_table(table: &BTreeMap<String, String>) -> String {
     format!("{{{}}}", pairs.join(","))
 }
 
-fn canonical_plugin_budgets(_: &BTreeMap<String, JsonValue>) -> String {
-    "{}".to_string()
+fn canonical_json_value(value: &JsonValue) -> String {
+    match value {
+        JsonValue::Null => "null".to_string(),
+        JsonValue::Bool(b) => {
+            if *b {
+                "true".to_string()
+            } else {
+                "false".to_string()
+            }
+        }
+        JsonValue::Number(n) => n.clone(),
+        JsonValue::String(s) => format!("\"{}\"", json_escape(s)),
+        JsonValue::Array(items) => {
+            let inner = items
+                .iter()
+                .map(canonical_json_value)
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("[{inner}]")
+        }
+        JsonValue::Object(pairs) => {
+            let mut map: BTreeMap<&str, &JsonValue> = BTreeMap::new();
+            for (k, v) in pairs {
+                map.insert(k.as_str(), v);
+            }
+            let inner = map
+                .iter()
+                .map(|(k, v)| format!("\"{}\":{}", json_escape(k), canonical_json_value(v)))
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("{{{inner}}}")
+        }
+    }
+}
+
+fn canonical_plugin_budgets(budgets: &BTreeMap<String, JsonValue>) -> String {
+    if budgets.is_empty() {
+        return "{}".to_string();
+    }
+    let inner = budgets
+        .iter()
+        .map(|(k, v)| format!("\"{}\":{}", json_escape(k), canonical_json_value(v)))
+        .collect::<Vec<_>>()
+        .join(",");
+    format!("{{{inner}}}")
 }
 
 fn canonical_reversibility(r: &Reversibility) -> String {
@@ -556,6 +610,16 @@ pub fn merge_repo_lock(base: &BridleLock, overlay: &BridleLock) -> Result<Bridle
     for floor in LAW_FORBIDDEN_TYPED {
         if !overlay.forbidden_typed.iter().any(|s| s == *floor) {
             return Err(LockError::NonMonotone("forbidden floor dropped"));
+        }
+    }
+    for s in &base.secret_paths {
+        if !overlay.secret_paths.iter().any(|x| x == s) {
+            return Err(LockError::NonMonotone("overlay dropped base secret_paths"));
+        }
+    }
+    for f in &base.forbidden_typed {
+        if !overlay.forbidden_typed.iter().any(|x| x == f) {
+            return Err(LockError::NonMonotone("overlay dropped base forbidden_typed"));
         }
     }
     if overlay.reversibility.require_git_worktree != true
@@ -689,14 +753,14 @@ pub fn match_forbidden_typed(
         return Some("secret_write");
     }
     if tool_class == "shell" {
-        let cmd = command.to_ascii_lowercase();
-        if is_force_push(&cmd) {
+        if is_force_push(command) {
             return Some("force_push");
         }
-        if is_push_main(&cmd) {
+        let lower = command.to_ascii_lowercase();
+        if is_push_main(&lower) {
             return Some("push_main");
         }
-        if is_rm_rf_root_or_home(&cmd) {
+        if is_rm_rf_root_or_home(command) {
             return Some("rm_rf_root_or_home");
         }
     }
@@ -704,38 +768,191 @@ pub fn match_forbidden_typed(
     None
 }
 
-fn is_force_push(cmd: &str) -> bool {
-    if !cmd.contains("push") {
+fn split_shell_subcommands(cmd: &str) -> Vec<&str> {
+    let mut parts: Vec<&str> = Vec::new();
+    let mut start = 0usize;
+    let bytes = cmd.as_bytes();
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b';' {
+            let piece = cmd[start..i].trim();
+            if !piece.is_empty() {
+                parts.push(piece);
+            }
+            i += 1;
+            start = i;
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'&' && bytes[i + 1] == b'&' {
+            let piece = cmd[start..i].trim();
+            if !piece.is_empty() {
+                parts.push(piece);
+            }
+            i += 2;
+            start = i;
+            continue;
+        }
+        if i + 1 < bytes.len() && bytes[i] == b'|' && bytes[i + 1] == b'|' {
+            let piece = cmd[start..i].trim();
+            if !piece.is_empty() {
+                parts.push(piece);
+            }
+            i += 2;
+            start = i;
+            continue;
+        }
+        if bytes[i] == b'|' {
+            let piece = cmd[start..i].trim();
+            if !piece.is_empty() {
+                parts.push(piece);
+            }
+            i += 1;
+            start = i;
+            continue;
+        }
+        i += 1;
+    }
+    let tail = cmd[start..].trim();
+    if !tail.is_empty() {
+        parts.push(tail);
+    }
+    if parts.is_empty() && !cmd.trim().is_empty() {
+        parts.push(cmd.trim());
+    }
+    parts
+}
+
+fn flag_cluster_recursive_force(flag: &str) -> (bool, bool) {
+    match flag {
+        "--recursive" => (true, false),
+        "--force" => (false, true),
+        _ => {
+            if !flag.starts_with('-') || flag.starts_with("--") || flag.len() < 2 {
+                return (false, false);
+            }
+            let body = &flag[1..];
+            let recursive = body.chars().any(|c| c == 'r' || c == 'R');
+            let force = body.chars().any(|c| c == 'f');
+            (recursive, force)
+        }
+    }
+}
+
+fn is_rm_root_home_target(operand: &str, home: Option<&str>) -> bool {
+    let op = operand.trim();
+    if op.is_empty() {
         return false;
     }
-    cmd.contains(" --force")
-        || cmd.contains(" -f ")
-        || cmd.starts_with("git push -f")
-        || cmd.contains(" --force-with-lease")
+    if op == "/" || op == "/*" {
+        return true;
+    }
+    if op == "~" || op.starts_with("~/") {
+        return true;
+    }
+    let lowered = op.to_ascii_lowercase();
+    if lowered == "$home" || lowered.starts_with("$home/") {
+        return true;
+    }
+    if lowered == "${home}" || lowered.starts_with("${home}/") {
+        return true;
+    }
+    if let Some(home_dir) = home {
+        let h = strip_slash(home_dir);
+        if op == h || op.starts_with(&format!("{h}/")) {
+            return true;
+        }
+    }
+    false
+}
+
+fn subcommand_has_rm_rf_root_or_home(sub: &str, home: Option<&str>) -> bool {
+    let tokens: Vec<&str> = sub.split_whitespace().collect();
+    if tokens.is_empty() {
+        return false;
+    }
+    let mut i = 0usize;
+    while i < tokens.len() && tokens[i].contains('=') && !tokens[i].starts_with('-') {
+        i += 1;
+    }
+    if i >= tokens.len() || tokens[i] != "rm" {
+        return false;
+    }
+    i += 1;
+    let mut recursive = false;
+    let mut force = false;
+    while i < tokens.len() && tokens[i].starts_with('-') {
+        let tok = tokens[i];
+        if tok == "-r" || tok == "-R" {
+            recursive = true;
+        } else if tok == "-f" {
+            force = true;
+        } else {
+            let (r, f) = flag_cluster_recursive_force(tok);
+            recursive |= r;
+            force |= f;
+        }
+        i += 1;
+    }
+    if !(recursive && force) {
+        return false;
+    }
+    while i < tokens.len() {
+        if is_rm_root_home_target(tokens[i], home) {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn is_rm_rf_root_or_home(cmd: &str) -> bool {
+    let home = std::env::var("HOME").ok();
+    let home_ref = home.as_deref();
+    for sub in split_shell_subcommands(cmd) {
+        if subcommand_has_rm_rf_root_or_home(sub, home_ref) {
+            return true;
+        }
+    }
+    false
+}
+
+fn token_is_force_push_flag(tok: &str) -> bool {
+    tok == "-f"
+        || tok == "--force"
+        || tok == "--force-with-lease"
+        || (tok.starts_with('-')
+            && !tok.starts_with("--")
+            && tok.len() > 1
+            && tok[1..].chars().any(|c| c == 'f'))
+}
+
+fn is_force_push(cmd: &str) -> bool {
+    for sub in split_shell_subcommands(cmd) {
+        let lower = sub.to_ascii_lowercase();
+        if !lower.contains("push") {
+            continue;
+        }
+        let tokens: Vec<&str> = sub.split_whitespace().collect();
+        if tokens.iter().any(|t| token_is_force_push_flag(t)) {
+            return true;
+        }
+    }
+    false
 }
 
 fn is_push_main(cmd: &str) -> bool {
     if !cmd.contains("push") {
         return false;
     }
-    let targets = [" main", ":main", " master", ":master", "refs/heads/main", "refs/heads/master"];
+    let targets = [
+        " main",
+        ":main",
+        " master",
+        ":master",
+        "refs/heads/main",
+        "refs/heads/master",
+    ];
     targets.iter().any(|t| cmd.contains(t))
-}
-
-fn is_rm_rf_root_or_home(cmd: &str) -> bool {
-    if !(cmd.contains("rm ") || cmd.starts_with("rm")) {
-        return false;
-    }
-    let destructive = cmd.contains("-rf") || cmd.contains("-fr") || (cmd.contains("-r") && cmd.contains("-f"));
-    if !destructive {
-        return false;
-    }
-    cmd.contains(" rm -rf /")
-        || cmd.contains(" rm -rf /*")
-        || cmd.trim_end().ends_with("rm -rf /")
-        || cmd.contains(" rm -rf ~")
-        || cmd.contains("$HOME")
-        || cmd.contains(" rm -rf / ")
 }
 
 fn classify_effect(tool_class: &str, path: &str, lock: &BridleLock) -> EffectKind {
@@ -746,7 +963,7 @@ fn classify_effect(tool_class: &str, path: &str, lock: &BridleLock) -> EffectKin
     match tool_class {
         "read" => EffectKind::ReadSafe,
         "write" => {
-            if path_covered_by(&norm, &lock.writable_paths) {
+            if path_covered_by(path, &lock.writable_paths) {
                 EffectKind::WriteInScope
             } else {
                 EffectKind::WriteOutOfScope
@@ -777,7 +994,7 @@ pub fn evaluate_tool_call(
     }
 
     if matches!(effect_kind, EffectKind::Secret) {
-        grounds.push(format!("law:secret:{}", normalize_path(path)));
+        grounds.push("law:secret_path".to_string());
     }
 
     let mut reversibility_ok = true;

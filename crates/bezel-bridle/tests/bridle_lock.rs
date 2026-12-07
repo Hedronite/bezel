@@ -227,6 +227,83 @@ fn typed_forbidden_rules() {
 }
 
 #[test]
+fn pm_rm_rf_variants_and_home_env() {
+    let lock = default_daily_lock();
+    assert_eq!(
+        match_forbidden_typed(&lock, "shell", "", "rm -rf ~"),
+        Some("rm_rf_root_or_home")
+    );
+    assert_eq!(
+        match_forbidden_typed(&lock, "shell", "", "rm -fr /"),
+        Some("rm_rf_root_or_home")
+    );
+    assert_eq!(
+        match_forbidden_typed(&lock, "shell", "", "rm -r -f /*"),
+        Some("rm_rf_root_or_home")
+    );
+    if let Ok(home) = std::env::var("HOME") {
+        if !home.is_empty() {
+            let cmd = format!("rm -rf {home}");
+            assert_eq!(
+                match_forbidden_typed(&lock, "shell", "", &cmd),
+                Some("rm_rf_root_or_home")
+            );
+        }
+    }
+    assert_eq!(
+        match_forbidden_typed(&lock, "shell", "", "git push origin feat -f"),
+        Some("force_push")
+    );
+    assert_eq!(
+        match_forbidden_typed(&lock, "shell", "", "true && rm -rf ~"),
+        Some("rm_rf_root_or_home")
+    );
+}
+
+#[test]
+fn pm_default_daily_git_and_traversal_out_of_scope() {
+    let lock = default_daily_lock();
+    assert_eq!(
+        evaluate_tool_call(&lock, "write", ".git/config", "", true, true).effect_kind,
+        EffectKind::WriteOutOfScope
+    );
+    assert_eq!(
+        evaluate_tool_call(&lock, "write", "../outside/x", "", true, true).effect_kind,
+        EffectKind::WriteOutOfScope
+    );
+}
+
+#[test]
+fn pm_plugin_budgets_lock_hash_sensitive() {
+    let a = parse_lock_json(STANDALONE_LOCK).unwrap();
+    let with_budget = STANDALONE_LOCK.replace(
+        "\"plugin_budgets\": {}",
+        "\"plugin_budgets\": {\"lint\": 1}",
+    );
+    let b = parse_lock_json(&with_budget).unwrap();
+    assert_ne!(a.lock_hash, b.lock_hash);
+}
+
+#[test]
+fn pm_merge_rejects_overlay_dropping_base_secret() {
+    let base = parse_lock_json(GOLDEN_INSTANCE).unwrap();
+    let mut overlay = base.clone();
+    overlay.secret_paths.retain(|p| p != "secrets/*.token");
+    assert!(matches!(
+        merge_repo_lock(&base, &overlay),
+        Err(LockError::NonMonotone(_))
+    ));
+}
+
+#[test]
+fn pm_secret_ground_is_redacted() {
+    let lock = default_daily_lock();
+    let v = evaluate_tool_call(&lock, "read", ".env", "", true, true);
+    assert!(v.grounds.iter().any(|g| g == "law:secret_path"));
+    assert!(!v.grounds.iter().any(|g| g.contains(".env")));
+}
+
+#[test]
 fn scope_and_verdict_metadata() {
     let lock = parse_lock_json(GOLDEN_INSTANCE).unwrap();
     let in_scope = evaluate_tool_call(

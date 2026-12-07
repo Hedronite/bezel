@@ -117,6 +117,8 @@ let holds_comment = std.string.is_match "(?s)^.*(<!--|%%).*$" in
 let no_line_break = std.string.is_match
   "^[^\\n\\r\\x{b}\\x{c}\\x{85}\\x{2028}\\x{2029}]*$" in
 let no_code_fence = std.string.is_match "^(?:`{0,2}[^`])*`{0,2}$" in
+# wikilink opener: anchored so grapheme joins cannot drop a second '['
+let no_wikilink_opener = std.string.is_match "^([^\\[]|\\[[^\\[])*$" in
 # all Lean text: printable ASCII except the double quote, newline, and these
 # symbols. With nothing else, each code point is its own grapheme, so the token
 # checks below see every character.
@@ -949,19 +951,17 @@ let PackValid = std.contract.custom (fun _label v =>
     (if std.record.has_field "workspace" s then s.workspace else null),
     (if std.record.has_field "captured" s then s.captured else null),
   ] in
-  let has_wikilink_opener = fun s =>
-    std.array.any (fun m =>
-      let start = m.index + len m.matched in
-      start < len s && std.string.substring start (start + 1) s == "[")
-      (std.string.find_all "\\[" s) in
   let fact_bad = fun x =>
     if std.typeof x != 'String then false else
     !(no_line_break x) || !(no_code_fence x) || !(no_format x) || !(no_ignorable x)
-    || holds_comment x || has_wikilink_opener x in
+    || holds_comment x || !(no_wikilink_opener x) in
   let raw_facts = [v.facts.occupancy, v.facts.workspace, v.facts.captured]
     @ std.array.flat_map seat_texts v.facts.seats in
   let bad_facts = std.array.filter fact_bad raw_facts in
-  let fence_norm = std.string.replace "\n" " " (std.string.lowercase fence) in
+  let fence_norm =
+    let lower = std.string.lowercase fence in
+    std.string.replace "\n" " "
+      (std.string.replace "\r" " " (std.string.replace "\r\n" " " lower)) in
   let vs = present [
       (if len fence > v.fence_max
        then "FENCE_OVER_CAP: goal fence is %{num (len fence)} chars (cap %{num v.fence_max})" else null),

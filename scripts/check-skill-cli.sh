@@ -1454,6 +1454,9 @@ run "$work/out" "$skills/goal-pack/materialize.nu" "$gp/pack.ncl" --vault "$gp/v
 gp_check facts-wikilink "$work/out" 2 FACTS_INVALID
 run "$work/out" "$skills/goal-pack/materialize.nu" "$gp/pack.ncl" --vault "$gp/vault-facts-format" --facts "$gp_r15/facts-format.json"
 gp_check facts-format "$work/out" 2 FACTS_INVALID
+[[ -f "$gp_r15/facts-grapheme-wikilink.json" ]] || fail "missing $gp_r15/facts-grapheme-wikilink.json"
+run "$work/out" "$skills/goal-pack/materialize.nu" "$gp/pack.ncl" --vault "$gp/vault-facts-grapheme-wl" --facts "$gp_r15/facts-grapheme-wikilink.json"
+gp_check facts-grapheme-wikilink "$work/out" 2 FACTS_INVALID
 cat >"$gp/intent-forbidden-break.ncl" <<'NCL'
 {
   product = "demo",
@@ -1478,6 +1481,30 @@ printf '((import "./law.ncl") & (import "./intent-forbidden-break.ncl")).out\n' 
 run "$work/out" "$skills/goal-pack/materialize.nu" "$gp/pack-merge-break.ncl" --vault "$gp/vault-fence-forbidden" --facts "$gp/facts.json"
 gp_check fence-forbidden-break "$work/out" 2 FENCE_FORBIDDEN
 [[ -z "$(ls -A "$gp/vault-fence-forbidden" 2>/dev/null)" ]] || fail "goal-pack R15 forbidden wrote after refusal"
+python3 - >"$gp/intent-forbidden-crlf.ncl" <<'PY'
+print("""{
+  product = "demo",
+  slug = "m1",
+  title = "export pipeline",
+  date = "2026-11-22",
+  roles = ["pm", "backend", "qa"],
+  review_body = "## Findings\\n\\n- F1: exports are built in three places.",
+  spec_body = "## Target\\n\\nOne export endpoint and one e2e matrix.",
+  pack_forbidden = ["placeholder text in shipped copy"],
+  merge_rule = "writers never merge; do not\\r\\nrun /goal in the MERGE line",
+  steps = [
+    { id = "G0", title = "export endpoint", role = "backend", paths = ["src/api", "tests/api"],
+      pass = "api tests green", fail = "any api test red or skipped" },
+    { id = "G1", title = "e2e matrix", role = "qa", paths = ["tests/e2e"],
+      pass = "matrix green and evidence filed", fail = "any case red or skipped",
+      depends_on = ["G0"] },
+  ],
+}""")
+PY
+printf '((import "./law.ncl") & (import "./intent-forbidden-crlf.ncl")).out\n' >"$gp/pack-merge-crlf.ncl"
+run "$work/out" "$skills/goal-pack/materialize.nu" "$gp/pack-merge-crlf.ncl" --vault "$gp/vault-fence-crlf" --facts "$gp/facts.json"
+gp_codes fence-forbidden-crlf "$work/out" "FENCE_CONTROL FENCE_FORBIDDEN"
+[[ -z "$(ls -A "$gp/vault-fence-crlf" 2>/dev/null)" ]] || fail "goal-pack R15 crlf forbidden wrote after refusal"
 cat >"$gp/intent-fence-control.ncl" <<'NCL'
 {
   product = "demo",

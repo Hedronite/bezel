@@ -1873,6 +1873,7 @@ unknown-forbidden-id|BRIDLE_INVALID|closed allowlist
 unknown-field|BRIDLE_INVALID|unknown fields
 bad-seat|BRIDLE_INVALID|is not in roles
 writable-outside|BRIDLE_INVALID|not owned by seat
+writable-widen|BRIDLE_INVALID|not owned by seat
 rev-exclude-git|BRIDLE_INVALID|exclude_git_dir must stay true
 drop-secret|LAYER_WEAKENED|dropped upper-layer entries
 drop-forbidden-typed|LAYER_WEAKENED|dropped upper-layer entries

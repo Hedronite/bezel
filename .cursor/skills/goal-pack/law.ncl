@@ -24,7 +24,7 @@ let present = std.array.filter (fun x => x != null) in
 
 # ---------- bridle_lock/v1 (optional intent.bridle) ----------
 let LAW_SECRET_PATHS = [
-  ".env", ".env.*", "*.pem", ".p12", "*.key", "id_rsa", "id_ed25519",
+  ".env", ".env.*", "*.pem", "*.p12", "*.key", "id_rsa", "id_ed25519",
   ".aws/credentials", "credentials.json",
 ] in
 let LAW_FORBIDDEN_TYPED = [
@@ -78,7 +78,11 @@ let seat_harness_for = fun nf seat =>
 let seat_owned_paths = fun seat steps =>
   uniq (std.array.flat_map (fun s => if s.role == seat then s.paths else []) steps) in
 let path_covered_by = fun p owned =>
-  std.array.any (fun o => paths_collide p o) owned in
+  let p2 = strip_slash p in
+  std.array.any (fun o =>
+    let o2 = strip_slash o in
+    p2 == o2 || starts_with (o2 ++ "/") p2
+  ) owned in
 let bridle_reversibility_violations = fun rev =>
   if std.typeof rev != 'Record then ["BRIDLE_INVALID: reversibility must be a record"]
   else
@@ -90,6 +94,12 @@ let bridle_reversibility_violations = fun rev =>
         "BRIDLE_INVALID: reversibility.require_git_worktree must stay true" else null),
       (if std.record.has_field "exclude_git_dir" rev && rev.exclude_git_dir != true then
         "BRIDLE_INVALID: reversibility.exclude_git_dir must stay true" else null),
+      (if std.record.has_field "require_clean_or_git_tracked" rev
+          && std.typeof rev.require_clean_or_git_tracked != 'Bool then
+        "BRIDLE_INVALID: reversibility.require_clean_or_git_tracked must be a boolean" else null),
+      (if std.record.has_field "checkpoint_required" rev
+          && std.typeof rev.checkpoint_required != 'Bool then
+        "BRIDLE_INVALID: reversibility.checkpoint_required must be a boolean" else null),
     ] in
 let bridle_step_gate_violations = fun gates step_ids =>
   if std.typeof gates != 'Array then ["BRIDLE_INVALID: step_gates must be an array"]
@@ -104,7 +114,11 @@ let bridle_step_gate_violations = fun gates step_ids =>
         (if std.record.has_field "step" g && !(std.array.elem g.step step_ids) then
           "BRIDLE_INVALID: step_gates step '%{g.step}' is not a declared step id" else null),
         (if std.record.has_field "kit" g then bridle_ascii_string_ok "step_gates.kit" g.kit else null),
-        (if std.record.has_field "tier" g then bridle_ascii_string_ok "step_gates.tier" g.tier else null),
+        (if std.record.has_field "tier" g then
+          if std.typeof g.tier != 'String then
+            "BRIDLE_INVALID: step_gates.tier must be a string"
+          else bridle_ascii_string_ok "step_gates.tier" g.tier
+        else null),
       ]) gates in
 let forbidden_typed_allowlist_violations = fun ids =>
   present (std.array.map (fun id =>

@@ -1,8 +1,9 @@
 {
   "cap": 500,
-  "corpus_sha256": "ec6da00fd4add8baa42f16f0bf9a92439761e7e8d8106089f2ba471819b801dd",
   "examples": [
-    "active_read_above_bar_goes",
+    "active_read_empty_seat_goes",
+    "active_write_in_scope_empty_seat_goes",
+    "active_external_checks",
     "shadow_read_checks",
     "shadow_secret_holds"
   ],
@@ -19,7 +20,15 @@
     "blocking_findings_active_hold",
     "unpassed_gate_never_go",
     "empty_findings_not_approval_for_mutations",
-    "local_cmd_requires_judgment_above_bar"
+    "local_cmd_requires_judgment_above_bar",
+    "shadow_hard_conditions_hold",
+    "shadow_otherwise_checks",
+    "active_failed_gate_holds",
+    "active_out_of_scope_or_external_checks",
+    "active_vacuous_or_not_run_checks",
+    "active_read_safe_bar",
+    "active_write_in_scope_bar",
+    "active_local_cmd_bar"
   ],
   "list_max": 0,
   "namespace": "BridleVerdict",

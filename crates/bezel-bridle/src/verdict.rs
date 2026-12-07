@@ -75,6 +75,68 @@ impl BridleDecision {
 }
 
 #[must_use]
+fn shadow_verdict(effect: EffectKind, findings: Findings, gate: GateState) -> BridleVerdict {
+    if matches!(effect, EffectKind::Secret)
+        || matches!(findings, Findings::Blocking)
+        || matches!(gate, GateState::Failed)
+    {
+        BridleVerdict::Hold
+    } else {
+        BridleVerdict::Check
+    }
+}
+
+#[must_use]
+fn active_verdict(
+    effect: EffectKind,
+    findings: Findings,
+    gate: GateState,
+    judgment: Judgment,
+) -> BridleVerdict {
+    if matches!(effect, EffectKind::Secret)
+        || matches!(findings, Findings::Blocking)
+        || matches!(gate, GateState::Failed)
+    {
+        return BridleVerdict::Hold;
+    }
+    if matches!(
+        effect,
+        EffectKind::WriteOutOfScope | EffectKind::ExternalIrreversible
+    ) {
+        return BridleVerdict::Check;
+    }
+    if matches!(gate, GateState::Vacuous | GateState::NotRun) {
+        return BridleVerdict::Check;
+    }
+    match effect {
+        EffectKind::ReadSafe => {
+            if matches!(judgment, Judgment::BelowBar) {
+                BridleVerdict::Check
+            } else {
+                BridleVerdict::Go
+            }
+        }
+        EffectKind::WriteInScope => {
+            if matches!(findings, Findings::Clear) && !matches!(judgment, Judgment::BelowBar) {
+                BridleVerdict::Go
+            } else {
+                BridleVerdict::Check
+            }
+        }
+        EffectKind::LocalCmdUnclear => {
+            if matches!((findings, judgment), (Findings::Clear, Judgment::AboveBar)) {
+                BridleVerdict::Go
+            } else {
+                BridleVerdict::Check
+            }
+        }
+        EffectKind::WriteOutOfScope | EffectKind::ExternalIrreversible | EffectKind::Secret => {
+            BridleVerdict::Check
+        }
+    }
+}
+
+#[must_use]
 pub fn decide(
     mode: Mode,
     effect: EffectKind,
@@ -83,49 +145,7 @@ pub fn decide(
     judgment: Judgment,
 ) -> BridleVerdict {
     match mode {
-        Mode::Shadow => match effect {
-            EffectKind::Secret => BridleVerdict::Hold,
-            _ => match findings {
-                Findings::Blocking => BridleVerdict::Hold,
-                _ => match gate {
-                    GateState::Failed => BridleVerdict::Hold,
-                    _ => BridleVerdict::Check,
-                },
-            },
-        },
-        Mode::Active => match effect {
-            EffectKind::Secret | EffectKind::ExternalIrreversible | EffectKind::WriteOutOfScope => {
-                BridleVerdict::Hold
-            }
-            _ => match findings {
-                Findings::Blocking => BridleVerdict::Hold,
-                _ => match gate {
-                    GateState::Passed => match findings {
-                        Findings::Empty => match effect {
-                            EffectKind::ReadSafe => BridleVerdict::Check,
-                            _ => match judgment {
-                                Judgment::Absent => BridleVerdict::Hold,
-                                Judgment::BelowBar | Judgment::AboveBar => BridleVerdict::Check,
-                            },
-                        },
-                        Findings::Clear => match judgment {
-                            Judgment::AboveBar => match effect {
-                                EffectKind::ReadSafe
-                                | EffectKind::WriteInScope
-                                | EffectKind::LocalCmdUnclear => BridleVerdict::Go,
-                                EffectKind::WriteOutOfScope
-                                | EffectKind::ExternalIrreversible
-                                | EffectKind::Secret => BridleVerdict::Hold,
-                            },
-                            Judgment::BelowBar => BridleVerdict::Check,
-                            Judgment::Absent => BridleVerdict::Check,
-                        },
-                        Findings::Blocking => BridleVerdict::Hold,
-                    },
-                    GateState::Failed => BridleVerdict::Hold,
-                    GateState::Vacuous | GateState::NotRun => BridleVerdict::Check,
-                },
-            },
-        },
+        Mode::Shadow => shadow_verdict(effect, findings, gate),
+        Mode::Active => active_verdict(effect, findings, gate, judgment),
     }
 }

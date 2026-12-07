@@ -1,7 +1,7 @@
 use bezel_bridle::{
-    default_daily_lock, evaluate_tool_call, load_lock_file, match_forbidden_typed, merge_repo_lock,
-    matches_secret_lock, parse_lock_json, probe_git_worktree, sha256_hex, sha256_prefixed,
-    BridleVerdict, EffectKind, LockError, Mode,
+    default_daily_lock, evaluate_tool_call, is_path_reversible, load_lock_file,
+    match_forbidden_typed, merge_repo_lock, matches_secret_lock, parse_lock_json, probe_git_worktree,
+    sha256_hex, sha256_prefixed, BridleVerdict, EffectKind, LockError, Mode,
 };
 use std::fs;
 use std::path::PathBuf;
@@ -293,6 +293,22 @@ fn pm_merge_rejects_overlay_dropping_base_secret() {
         merge_repo_lock(&base, &overlay),
         Err(LockError::NonMonotone(_))
     ));
+}
+
+#[test]
+fn pm_is_path_reversible_rejects_raw_traversal() {
+    let lock = default_daily_lock();
+    for path in [
+        "../escape",
+        "foo/../../etc",
+        "/etc/passwd",
+        "..\\escape",
+    ] {
+        assert!(
+            is_path_reversible(&lock, path, true).is_err(),
+            "expected Err for {path:?}"
+        );
+    }
 }
 
 #[test]

@@ -120,8 +120,22 @@ fn strip_slash(p: &str) -> &str {
     }
 }
 
+fn raw_path_has_dotdot_segment(path: &str) -> bool {
+    path.replace('\\', "/")
+        .split('/')
+        .any(|component| component == "..")
+}
+
+fn raw_path_unsafe_before_normalize(path: &str) -> bool {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        return false;
+    }
+    trimmed.starts_with('/') || trimmed.starts_with('\\') || raw_path_has_dotdot_segment(trimmed)
+}
+
 fn path_blocked_from_writable_scope(path: &str) -> bool {
-    if path.contains("..") {
+    if raw_path_unsafe_before_normalize(path) {
         return true;
     }
     let normalized = normalize_path(path);
@@ -681,15 +695,19 @@ pub fn is_path_reversible(
     path: &str,
     in_git_worktree: bool,
 ) -> Result<(), &'static str> {
-    let norm = normalize_path(path);
-    if norm.is_empty() {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
         return Err("empty path");
     }
-    if norm.contains("..") {
+    if trimmed.starts_with('/') || trimmed.starts_with('\\') {
+        return Err("absolute");
+    }
+    if raw_path_has_dotdot_segment(trimmed) {
         return Err("traversal");
     }
-    if path.starts_with('/') || path.starts_with('\\') {
-        return Err("absolute");
+    let norm = normalize_path(trimmed);
+    if norm.is_empty() {
+        return Err("empty path");
     }
     if lock.reversibility.exclude_git_dir && is_git_internal(&norm) {
         return Err("git_dir");

@@ -1,0 +1,112 @@
+{
+  "$schema": "./goal.schema.json",
+  "bridle": {
+    "effect_table": {
+      "ExternalIrreversible": "check",
+      "LocalCmdUnclear": "law_evidence_and_judgment",
+      "ReadSafe": "law",
+      "Secret": "hold_steer_geode",
+      "WriteInScope": "law_and_evidence",
+      "WriteOutOfScope": "check"
+    },
+    "forbidden_typed": [
+      "push_main",
+      "force_push",
+      "secret_read",
+      "secret_write",
+      "rm_rf_root_or_home",
+      "merge_red_ci"
+    ],
+    "harness": "",
+    "judge_profile": "empty",
+    "mode": "shadow",
+    "plugin_budgets": {},
+    "reversibility": {
+      "checkpoint_required": false,
+      "exclude_git_dir": true,
+      "require_clean_or_git_tracked": true,
+      "require_git_worktree": true
+    },
+    "schema_version": "bridle_lock/v1",
+    "seat": "writer",
+    "secret_paths": [
+      ".env",
+      ".env.*",
+      "*.pem",
+      "*.p12",
+      "*.key",
+      "id_rsa",
+      "id_ed25519",
+      ".aws/credentials",
+      "credentials.json",
+      "secrets/*.token"
+    ],
+    "step_gates": [],
+    "writable_paths": [
+      "crates/demo/src",
+      "crates/demo/tests"
+    ]
+  },
+  "forbidden": [
+    "pushing main",
+    "force-push",
+    "merging on red CI",
+    "placeholder text in shipped copy"
+  ],
+  "id": "FIXTURE-BRIDLE-LOCK-GOAL",
+  "sequence": [
+    {
+      "depends_on": [],
+      "ids": [
+        "G0"
+      ],
+      "owner": "writer",
+      "step": "G0"
+    },
+    {
+      "depends_on": [],
+      "ids": [
+        "G1"
+      ],
+      "owner": "qa",
+      "step": "G1"
+    }
+  ],
+  "squad": {
+    "captured": "",
+    "idle_is_fail": true,
+    "recon": "unverified",
+    "seats": [
+      {
+        "idle_is_fail": true,
+        "role": "writer",
+        "writes": true
+      },
+      {
+        "idle_is_fail": true,
+        "role": "qa",
+        "writes": true
+      }
+    ],
+    "workspace": ""
+  },
+  "standing": [
+    "S1",
+    "S2",
+    "S3",
+    "S4"
+  ],
+  "status": "awaiting-approval",
+  "version": "1.0.0",
+  "wiki": {
+    "brief_qa": "[[foundry/fixture/briefs/bridle-lock-qa]]",
+    "brief_writer": "[[foundry/fixture/briefs/bridle-lock-writer]]",
+    "checklist": "[[foundry/fixture/CHECKLIST-bridle-lock]]",
+    "goal": "[[foundry/fixture/GOAL-bridle-lock]]",
+    "hub": "[[foundry/fixture/bridle-lock]]",
+    "review": "[[foundry/fixture/REVIEW-bridle-lock]]",
+    "rubric": "[[foundry/fixture/RUBRIC-bridle-lock]]",
+    "spec": "[[foundry/fixture/SPEC-bridle-lock]]",
+    "status": "[[foundry/fixture/STATUS]]"
+  }
+}

@@ -52,6 +52,10 @@ grep -qF 'list_floor' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document the layer floor helper"
 grep -qF 'lean_spec' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document lean_spec"
+grep -qF 'bridle_lock/v1' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not document bridle_lock/v1"
+grep -qF 'BRIDLE_INVALID' "$skills/goal-pack/SKILL.md" \
+  || fail "goal-pack SKILL.md does not document BRIDLE_INVALID"
 grep -qF 'LAW_UNQUANTIFIED' "$skills/goal-pack/SKILL.md" \
   || fail "goal-pack SKILL.md does not document lean contract codes"
 grep -qF 'TYPE_SHAPE' "$skills/goal-pack/SKILL.md" \
@@ -1795,6 +1799,104 @@ env -u BEZEL_PRIVATE_HASHES bash "$guard" "$priv/clean" >"$priv/out" 2>"$priv/er
 status=0
 BEZEL_PRIVATE_HASHES="$priv/hashes.json" bash "$guard" "$priv/token" >"$priv/out" 2>"$priv/err" || status=$?
 [[ $status -eq 1 ]] || fail "private guard env hash file exit was $status"
+
+# ---------- goal-pack bridle_lock/v1 compiler fixtures ----------
+gp_bl="$bezel_root/tests/goal-pack/bridle-lock"
+[[ -d "$gp_bl/positive" && -d "$gp_bl/golden" && -d "$gp_bl/negative" ]] \
+  || fail "missing tests/goal-pack/bridle-lock/{positive,negative,golden}"
+
+gp_bridle_neg() {
+  local name=$1 pack=$2 code=$3 detail=$4
+  local v="$work/gp-bridle-neg-$name"
+  rm -rf "$v"
+  mkdir -p "$v"
+  : >"$work/out.err"
+  run "$work/out" "$skills/goal-pack/materialize.nu" "$pack" --vault "$v" --nickel "$nickel"
+  gp_check "bridle-neg-$name" "$work/out" 2 "$code"
+  gp_codes "bridle-neg-$name" "$work/out" "$code"
+  grep -qF -- "$detail" "$work/out" \
+    || fail "bridle negative $name was refused for another reason: $(cat "$work/out")"
+  [[ -z "$(find "$v" -type f -print -quit 2>/dev/null)" ]] \
+    || fail "bridle negative $name wrote files under $v"
+}
+
+if ! "$nickel" export --format json "$bezel_root/tests/goal-pack/positive/small/pack.ncl" >"$work/out" 2>"$work/out.err"; then
+  cat "$work/out.err" >&2
+  fail "bridle-lock regression small export failed"
+fi
+python3 - "$work/out" "$gp_bl/golden" <<'PY'
+import json, pathlib, sys
+files = {f["path"]: f["content"] for f in json.load(open(sys.argv[1], encoding="utf-8"))["files"]}
+golden = pathlib.Path(sys.argv[2])
+want = {
+    "foundry/fixture/schema/small/goal.schema.json": golden / "small-goal.schema.json",
+    "foundry/fixture/schema/small/goal.instance.json": golden / "small-goal.instance.json",
+}
+for path, g in want.items():
+    if files.get(path) != g.read_text(encoding="utf-8"):
+        raise SystemExit(f"bridle-lock regression: {path} differs from {g.name}")
+PY
+
+if ! "$nickel" export --format json "$gp_bl/positive/pack.ncl" >"$work/out" 2>"$work/out.err"; then
+  cat "$work/out.err" >&2
+  fail "bridle-lock positive export failed"
+fi
+python3 - "$work/out" "$gp_bl/golden" <<'PY'
+import json, pathlib, sys
+files = {f["path"]: f["content"] for f in json.load(open(sys.argv[1], encoding="utf-8"))["files"]}
+golden = pathlib.Path(sys.argv[2])
+slug = "bridle-lock"
+want = {
+    f"foundry/fixture/schema/{slug}/goal.schema.json": golden / "positive-bridle.schema.json",
+    f"foundry/fixture/schema/{slug}/goal.instance.json": golden / "positive-bridle.instance.json",
+}
+for path, g in want.items():
+    if files.get(path) != g.read_text(encoding="utf-8"):
+        raise SystemExit(f"bridle-lock positive: {path} differs from {g.name}")
+obj = json.loads(files[f"foundry/fixture/schema/{slug}/goal.instance.json"])
+bridle = obj.get("bridle") or {}
+if bridle.get("schema_version") != "bridle_lock/v1":
+    raise SystemExit(f"bridle_lock schema_version missing: {bridle}")
+if bridle.get("seat") != "writer":
+    raise SystemExit(f"bridle seat: {bridle.get('seat')}")
+if bridle.get("writable_paths") != ["crates/demo/src", "crates/demo/tests"]:
+    raise SystemExit(f"writable_paths: {bridle.get('writable_paths')}")
+if "merge_red_ci" not in (bridle.get("forbidden_typed") or []):
+    raise SystemExit("pack_forbidden_typed not in compiled forbidden_typed")
+PY
+
+cat >"$work/bridle-lock-facts.json" <<'JSON'
+{"seats":[{"role":"writer","harness":"cursor"},{"role":"qa"}]}
+JSON
+gp_bl_v="$work/gp-bridle-facts"
+rm -rf "$gp_bl_v"
+run "$work/out" "$skills/goal-pack/materialize.nu" "$gp_bl/positive/pack.ncl" --vault "$gp_bl_v" --facts "$work/bridle-lock-facts.json" --nickel "$nickel"
+gp_check bridle-lock-facts "$work/out" 0
+python3 - "$gp_bl_v" <<'PY'
+import json, pathlib, sys
+inst_path = next(pathlib.Path(sys.argv[1]).rglob("goal.instance.json"))
+inst = json.loads(inst_path.read_text(encoding="utf-8"))
+squad_h = next(s["harness"] for s in inst["squad"]["seats"] if s["role"] == "writer")
+bridle_h = (inst.get("bridle") or {}).get("harness")
+if squad_h != "cursor":
+    raise SystemExit(f"squad writer harness {squad_h!r} != cursor")
+if bridle_h != squad_h:
+    raise SystemExit(f"bridle.harness {bridle_h!r} != squad seat harness {squad_h!r}")
+PY
+
+while IFS='|' read -r dir code detail; do
+  gp_bridle_neg "$dir" "$gp_bl/negative/$dir/pack.ncl" "$code" "$detail"
+done <<'ROWS'
+mode-active|BRIDLE_INVALID|shadow in P4
+unknown-forbidden-id|BRIDLE_INVALID|closed allowlist
+unknown-field|BRIDLE_INVALID|unknown fields
+bad-seat|BRIDLE_INVALID|is not in roles
+writable-outside|BRIDLE_INVALID|not owned by seat
+writable-widen|BRIDLE_INVALID|not owned by seat
+rev-exclude-git|BRIDLE_INVALID|exclude_git_dir must stay true
+drop-secret|LAYER_WEAKENED|dropped upper-layer entries
+drop-forbidden-typed|LAYER_WEAKENED|dropped upper-layer entries
+ROWS
 
 # ---------- goal-pack lean_spec repo fixtures (G2) ----------
 gp_repo="$bezel_root/tests/goal-pack"

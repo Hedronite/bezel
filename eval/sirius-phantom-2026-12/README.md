@@ -34,7 +34,7 @@ Before locking receipts, preflight runs against real checkouts caught and fixed 
 ## Files
 
 - `schema.json` — JSON Schema for every line in `results.jsonl`
-- `tasks.json` — frozen 11-case, 3-language corpus (Rust, Go, TypeScript; Buckets 1–3)
+- `tasks.json` — frozen 12-case, 3-language corpus (Rust, Go, TypeScript; Buckets 1–3)
 - `ts_oracle.mjs` — independent standalone TypeScript compiler-API oracle
 - `generate_draft_tasks.py` — reproducible generator for `tasks.json` from base Rust/Go keys + `ts_oracle.mjs`
 - `run_stage_a.py` — zero-dependency Python 3 runner

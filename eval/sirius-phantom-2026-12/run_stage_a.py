@@ -208,6 +208,21 @@ def grade_sites(
     }
 
 
+def copy_node_modules_in_worktree(src_nm: Path, dst_nm: Path) -> None:
+    """Copy node_modules inside the worktree so workspace-confinement guards accept it.
+
+    Uses APFS clonefile (`cp -cR`) on macOS when available (instant, copy-on-write)
+    and falls back to `shutil.copytree(..., symlinks=True)` on other filesystems.
+    """
+    if sys.platform == "darwin":
+        rc, _, _, _, timed_out = run_cmd(["cp", "-cR", str(src_nm), str(dst_nm)], timeout=60)
+        if not timed_out and rc == 0 and dst_nm.exists():
+            return
+        if dst_nm.exists():
+            shutil.rmtree(dst_nm, ignore_errors=True)
+    shutil.copytree(src_nm, dst_nm, symlinks=True)
+
+
 @contextmanager
 def prepared_worktree(repo_dir: Path, task: dict[str, Any]) -> Iterator[Path]:
     """Yield repo_dir untouched for normal tasks, or a disposable git worktree for Bucket 3."""
@@ -225,11 +240,12 @@ def prepared_worktree(repo_dir: Path, task: dict[str, Any]) -> Iterator[Path]:
         if rc != 0:
             raise RuntimeError(f"git worktree add failed: {err.decode(errors='replace')}")
         try:
-            # Reuse installed node_modules via symlink so TS Bucket 3 needs zero reinstall.
+            # Copy node_modules inside wt_dir (never an escaping symlink) so strict
+            # workspace-confinement guards accept in-worktree dependencies.
             nm = repo_dir / "node_modules"
             wt_nm = wt_dir / "node_modules"
             if nm.exists() and not wt_nm.exists():
-                wt_nm.symlink_to(nm)
+                copy_node_modules_in_worktree(nm, wt_nm)
             for edit in seed_edits:
                 target_file = wt_dir / edit["file"]
                 orig = target_file.read_text(encoding="utf-8") if target_file.exists() else ""
@@ -383,7 +399,6 @@ def run_phantom_query(
 
     imp_ok = (rc_imp == 0) and bool(imp_json.get("ok"))
     cal_ok = (rc_cal == 0) and bool(cal_json.get("ok"))
-    defn = definition_site(task)
     found: set[tuple[str, int]] = set()
     truncated = False
     reasons_list: list[str] = []

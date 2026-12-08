@@ -404,11 +404,13 @@ def run_phantom_query(
     reasons_list: list[str] = []
     parse_skipped = 0
     exact_flag = False
+    raw_exact_flag = False
     error_code: str | None = None
 
     if imp_ok:
         data_imp = imp_json.get("data", {})
-        exact_flag = bool(data_imp.get("exact"))
+        raw_exact_flag = bool(data_imp.get("exact"))
+        exact_flag = bool(data_imp.get("intra_repo_exact", raw_exact_flag))
         for r in data_imp.get("reasons", []):
             r_name = r.get("reason") if isinstance(r, dict) else str(r)
             if r_name:
@@ -482,6 +484,8 @@ def run_phantom_query(
             "index_stdout_bytes": index_stdout_bytes,
             "impact_ms": imp_ms,
             "callers_ms": cal_ms,
+            "raw_exact": raw_exact_flag,
+            "intra_repo_exact": exact_flag,
             "parse_skipped_files": parse_skipped,
             "fract_truncated": truncated,
             "stderr_tail": sanitize_text(
@@ -513,10 +517,13 @@ def run_sirius_arm(
         "--budget",
         str(budget),
     ]
+    env = os.environ.copy()
     if mode == "cold":
         cmd.append("--no-daemon")
+        env["SIRIUS_NO_DAEMON"] = "1"
+        env["SIRIUS_TS_DAEMON"] = "0"
 
-    rc, out, err, elapsed_ms, timed_out = run_cmd(cmd, timeout=timeout)
+    rc, out, err, elapsed_ms, timed_out = run_cmd(cmd, env=env, timeout=timeout)
     payload: dict[str, Any] = {}
     raw_json = out if out.strip() else err
     try:
@@ -643,7 +650,7 @@ def make_row(
 def start_sirius_daemon(repo_dir: Path, task: dict[str, Any], timeout: int, budget: int) -> bool:
     run_cmd(["sirius", "daemon", "stop"], timeout=15)
     # Running `sirius impact` without `--no-daemon` auto-spawns and prewarms the singleton
-    # rust-analyzer broker daemon in the background.
+    # broker daemon (rust-analyzer for Rust; per-user Unix-socket TS daemon for TypeScript).
     rc_w, _, _, _, to_w = run_cmd(
         [
             "sirius",
@@ -666,7 +673,11 @@ def start_sirius_daemon(repo_dir: Path, task: dict[str, Any], timeout: int, budg
         return False
     try:
         st = json.loads(out_s.decode("utf-8"))
-        return bool(st.get("ok") and st.get("running", False))
+        if not st.get("ok"):
+            return False
+        if task["lang"] == "typescript":
+            return bool(st.get("ts_daemon", {}).get("running", False))
+        return bool(st.get("running", False))
     except Exception:
         return False
 
@@ -804,7 +815,7 @@ def main() -> int:
                             flush=True,
                         )
 
-                    if task["lang"] == "rust":
+                    if task["lang"] in ("rust", "typescript"):
                         try:
                             if start_sirius_daemon(repo_dir, task, args.timeout, args.budget):
                                 sirius_warm = run_sirius_arm(

@@ -10,7 +10,9 @@ pub struct WriteVerdict {
 }
 
 pub fn write_from_flags(flags: &[String], concern: Option<f64>) -> WriteVerdict {
-    if let Some(flag) = WRITE_CODE_DENY_FLAGS.iter().find(|flag| flags.iter().any(|got| got == *flag))
+    if let Some(flag) = WRITE_CODE_DENY_FLAGS
+        .iter()
+        .find(|flag| flags.iter().any(|got| got == *flag))
     {
         return WriteVerdict {
             mapped: "stop",
@@ -170,14 +172,25 @@ pub fn decide_permission(input: &PermissionInput<'_>) -> Option<PermissionVerdic
 }
 
 /// Shadow does not rewrite the parent. A continue does not clear a parent stop.
-pub fn apply_permission_verdict(parent: PermissionParent, permission: &PermissionVerdict) -> String {
+pub fn apply_permission_verdict(
+    parent: PermissionParent,
+    permission: &PermissionVerdict,
+) -> String {
     let blocks = permission.honor
         && (permission.blocked || permission.choice == "stop" || permission.choice == "escalate");
-    let choice = if blocks { permission.choice } else { parent.choice };
+    let choice = if blocks {
+        permission.choice
+    } else {
+        parent.choice
+    };
     let gate = if blocks { permission.gate } else { parent.gate };
     let blocked = if blocks { true } else { parent.blocked };
     let exec = if blocks { false } else { parent.exec };
-    let hitl = if blocks { Some(permission.hitl) } else { parent.hitl };
+    let hitl = if blocks {
+        Some(permission.hitl)
+    } else {
+        parent.hitl
+    };
     let hitl_json = match hitl {
         Some(value) => format!(",\"hitl\":{}", jbool(value)),
         None => String::new(),
@@ -307,7 +320,16 @@ fn write_decision(
     } else {
         "writer_parent"
     };
-    pack(surface, mode, Some("writer"), Some("ask"), input.label, reason, false, false)
+    pack(
+        surface,
+        mode,
+        Some("writer"),
+        Some("ask"),
+        input.label,
+        reason,
+        false,
+        false,
+    )
 }
 
 fn hold_question(reason: &str, choice: &str) -> &'static str {
@@ -324,7 +346,11 @@ fn hold_question(reason: &str, choice: &str) -> &'static str {
     }
 }
 
-fn mcp_decision(surface: Surface, mode: &'static str, input: &PermissionInput<'_>) -> PermissionVerdict {
+fn mcp_decision(
+    surface: Surface,
+    mode: &'static str,
+    input: &PermissionInput<'_>,
+) -> PermissionVerdict {
     if let Some(typed) = input.typed {
         if typed.honor && typed.policy_id == surface.policy_id && typed.transport == "facet" {
             let mapped = match typed.mapped {
@@ -337,7 +363,11 @@ fn mcp_decision(surface: Surface, mode: &'static str, input: &PermissionInput<'_
                 "stop" => Some("deny"),
                 _ => Some("ask"),
             };
-            let reason = if typed.reason.is_empty() { "typed_call" } else { typed.reason };
+            let reason = if typed.reason.is_empty() {
+                "typed_call"
+            } else {
+                typed.reason
+            };
             return pack(
                 surface,
                 mode,
@@ -412,13 +442,17 @@ fn mcp_kind(name: &str, effect: &str) -> &'static str {
     if !effect.is_empty() {
         return "mutate";
     }
-    if mcp_word(name, &["search", "list", "get", "read", "fetch", "find"]) {
+    if mcp_word(
+        name,
+        &["search", "list", "get", "read", "fetch", "find", "cycles"],
+    ) {
         return "read";
     }
     if mcp_word(
         name,
         &[
-            "save", "create", "update", "delete", "write", "set", "remove", "send", "add", "put", "post",
+            "save", "create", "update", "delete", "replace", "insert", "batch", "rename",
+            "rollback", "write", "set", "remove", "send", "add", "put", "post",
         ],
     ) {
         return "mutate";
@@ -449,7 +483,11 @@ fn mcp_word(name: &str, words: &[&str]) -> bool {
     false
 }
 
-fn shell_from_label(surface: Surface, mode: &'static str, input: &PermissionInput<'_>) -> PermissionVerdict {
+fn shell_from_label(
+    surface: Surface,
+    mode: &'static str,
+    input: &PermissionInput<'_>,
+) -> PermissionVerdict {
     if !input.content_present {
         return pack(
             surface,
@@ -584,7 +622,9 @@ fn hold_suffix(gate: &str, choice: &str, reason: &str) -> String {
         return String::new();
     }
     let question = hold_question(reason, choice);
-    format!(r#","detail":"{reason}","question":"{question}","hold":"detail={reason} question={question}""#)
+    format!(
+        r#","detail":"{reason}","question":"{question}","hold":"detail={reason} question={question}""#
+    )
 }
 
 fn json_opt(value: Option<&str>) -> String {
@@ -595,5 +635,80 @@ fn json_opt(value: Option<&str>) -> String {
 }
 
 fn jbool(value: bool) -> &'static str {
-    if value { "true" } else { "false" }
+    if value {
+        "true"
+    } else {
+        "false"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One MCP call named `tool`, with no effect string, so the name decides.
+    fn named(tool: &str) -> PermissionInput<'_> {
+        PermissionInput {
+            class_id: "mcp",
+            requested_mode: "active",
+            has_key: true,
+            content_present: false,
+            label: Some("allow"),
+            confidence: 0.9,
+            allow_p: 0.8,
+            deny_p: 0.1,
+            ask_p: 0.1,
+            path: "",
+            diff: "",
+            concern: None,
+            flags: None,
+            tool_name: tool,
+            effect: "",
+            routing_outcome: None,
+            typed: None,
+        }
+    }
+
+    #[test]
+    fn a_read_tool_named_cycles_is_read() {
+        assert_eq!(mcp_kind("mcp__phantom-fractal__cycles", ""), "read");
+        let verdict = decide_permission(&named("mcp__phantom-fractal__cycles")).expect("a verdict");
+        assert_eq!(verdict.choice, "continue", "{}", verdict.json);
+        assert!(
+            !verdict.json.contains("workflow_is_not_permission"),
+            "{}",
+            verdict.json
+        );
+        assert!(!verdict.json.contains("unknown"), "{}", verdict.json);
+    }
+
+    #[test]
+    fn every_phantom_edit_tool_is_a_mutation() {
+        for tool in [
+            "mcp__phantom-fractal__replace_symbol",
+            "mcp__phantom-fractal__insert_after",
+            "mcp__phantom-fractal__delete_symbol",
+            "mcp__phantom-fractal__batch_edit",
+            "mcp__phantom-fractal__rename_symbol",
+            "mcp__phantom-fractal__rollback_checkpoint",
+        ] {
+            assert_eq!(mcp_kind(tool, ""), "mutate", "{tool}");
+            let verdict = decide_permission(&named(tool)).expect("a verdict");
+            assert_eq!(verdict.choice, "escalate", "{tool}: {}", verdict.json);
+            assert!(
+                verdict.json.contains("\"reason\":\"mutating_mcp\""),
+                "{tool}: {}",
+                verdict.json
+            );
+        }
+    }
+
+    #[test]
+    fn a_word_must_stand_alone_in_the_name() {
+        // A word inside a longer segment is not that word.
+        assert_eq!(mcp_kind("mcp__phantom-fractal__renamed", ""), "unknown");
+        assert_eq!(mcp_kind("mcp__phantom-fractal__cycle", ""), "unknown");
+        // A read name never becomes a mutation by containing one.
+        assert_eq!(mcp_kind("mcp__phantom-fractal__list_batches", ""), "read");
+    }
 }

@@ -1194,6 +1194,9 @@ def run_session(
         "false_confidence": bool(claimed_exact and not passed),
         "changed_files": changed,
         "failed_checks": [c["label"] for c in verify.get("checks", []) if not c["ok"]],
+        "failed_check_details": [
+            f"{c['label']}: {c.get('detail')}" for c in verify.get("checks", []) if not c["ok"]
+        ],
         "failed_commands": [c["id"] for c in verify.get("commands", []) if not c["ok"]],
         "trace_path": str(trace_path),
         "error": error,

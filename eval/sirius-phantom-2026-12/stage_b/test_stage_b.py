@@ -480,6 +480,65 @@ class VerifierTests(unittest.TestCase):
         finally:
             ws.cleanup()
 
+    def test_file_scoped_presence_ignores_line_position(self):
+        """A correct rename must not fail because import sorting moved the line."""
+        ws = Workspace(
+            files={
+                "src/a.ts": (
+                    "import {\n"
+                    "    alpha,\n"
+                    "    targetSymRenamed,\n"
+                    "    zeta,\n"
+                    "} from './b';\n"
+                ),
+                "src/b.ts": "export const alpha = 1;\nexport const targetSymRenamed = 2;\nexport const zeta = 3;\n",
+            }
+        )
+        try:
+            task = fixture_task(
+                extra_checks=[
+                    {
+                        "kind": "pattern_present",
+                        "pattern": "\\btargetSymRenamed\\b",
+                        "roots": ["src/a.ts"],
+                        "min": 1,
+                        "label": "import updated in a.ts",
+                        "role": "caller",
+                    }
+                ]
+            )
+            # The identifier is on a different line in every variant; all pass.
+            self.assertTrue(verifier.verify_task(task, ws.repo, run_commands=False)["ok"])
+            (ws.repo / "src/a.ts").write_text(
+                "import { alpha, targetSymRenamed, zeta } from './b';\n", encoding="utf-8"
+            )
+            self.assertTrue(verifier.verify_task(task, ws.repo, run_commands=False)["ok"])
+        finally:
+            ws.cleanup()
+
+    def test_mcp_task_keeps_import_coverage_file_scoped(self):
+        """Guards the smoke finding: import lines move when a model sorts them."""
+        doc = json.loads((HERE / "tasks_stage_b.json").read_text(encoding="utf-8"))
+        task = next(t for t in doc["tasks"] if t["task_id"] == "b-ts-mcp-resource-url")
+        checks = task["audit"]["checks"]
+        import_sites = {
+            ("packages/client/src/client/auth.ts", 30),
+            ("examples/guides/clients/oauth.examples.ts", 27),
+        }
+        anchored = [
+            c for c in checks
+            if c["kind"] == "site_match" and (c.get("file"), c.get("line")) in import_sites
+        ]
+        self.assertEqual(anchored, [], "import sites must not be line-anchored")
+        scoped = {
+            root
+            for c in checks
+            if c["kind"] == "pattern_present"
+            for root in c.get("roots") or []
+        }
+        expected = {"packages/client/src/client/auth.ts", "examples/guides/clients/oauth.examples.ts"}
+        self.assertTrue(expected <= scoped, f"missing file-scoped import checks: {expected - scoped}")
+
     def test_files_only_flags_out_of_scope_edit(self):
         ws = Workspace(files={"src/a.ts": "export const a = 1;\n", "src/b.ts": "export const b = 1;\n"})
         try:

@@ -185,7 +185,9 @@ def main(argv: list[str] | None = None) -> int:
         print("| Task | Arm | Rep | Term | Failed checks | Failed commands | Error |")
         print("| --- | --- | ---: | --- | --- | --- | --- |")
         for row in sorted(failures, key=lambda r: (r["task_id"], ARMS.index(r["arm"]), r["replicate"]))[:60]:
-            checks = ", ".join(row.get("failed_checks") or [])[:160] or "—"
+            checks = ", ".join(
+                row.get("failed_check_details") or row.get("failed_checks") or []
+            )[:200] or "—"
             commands = ", ".join(row.get("failed_commands") or [])[:120] or "—"
             err = (row.get("error") or "—")[:120]
             print(

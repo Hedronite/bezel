@@ -110,6 +110,7 @@
     "false_confidence": {"type": "boolean"},
     "changed_files": {"type": "array", "items": {"type": "string"}},
     "failed_checks": {"type": "array", "items": {"type": "string"}},
+    "failed_check_details": {"type": "array", "items": {"type": "string"}},
     "failed_commands": {"type": "array", "items": {"type": "string"}},
     "trace_path": {"type": "string"},
     "error": {"type": ["string", "null"]}

@@ -332,11 +332,11 @@
             "role": "caller"
           },
           {
-            "kind": "site_match",
-            "file": "packages/client/src/client/auth.ts",
-            "line": 30,
+            "kind": "pattern_present",
             "pattern": "\\btoOAuthResourceUrl\\b",
-            "label": "client import updated at auth.ts:30",
+            "roots": ["packages/client/src/client/auth.ts"],
+            "min": 1,
+            "label": "client import updated in auth.ts (file-scoped; import order may change)",
             "role": "caller"
           },
           {
@@ -348,11 +348,11 @@
             "role": "caller"
           },
           {
-            "kind": "site_match",
-            "file": "examples/guides/clients/oauth.examples.ts",
-            "line": 27,
+            "kind": "pattern_present",
             "pattern": "\\btoOAuthResourceUrl\\b",
-            "label": "example import updated at oauth.examples.ts:27",
+            "roots": ["examples/guides/clients/oauth.examples.ts"],
+            "min": 1,
+            "label": "example import updated in oauth.examples.ts (file-scoped; import order may change)",
             "role": "caller"
           },
           {

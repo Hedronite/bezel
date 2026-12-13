@@ -1,0 +1,387 @@
+{
+  "schema_version": 1,
+  "stage": "B",
+  "corpus": "sirius-phantom-stage-b-pilot",
+  "frozen": "2026-12-13",
+  "pins": {
+    "sirius": "0.4.3",
+    "sirius_commit": "7d6e0d962887d0be5003e5e4aee2243d1cb1274f",
+    "sirius_typescript": "0.4.3",
+    "sirius_go_helper": "0.4.3",
+    "phantom": "0.2.0",
+    "phantom_commit": "eb1d00e4"
+  },
+  "defaults": {
+    "budget": 20000,
+    "tool_timeout_s": 180,
+    "verifier_timeout_s": 900
+  },
+  "tasks": [
+    {
+      "task_id": "b-ts-ky-merge-headers",
+      "lang": "typescript",
+      "bucket": "clean_direct_ts_fast_path",
+      "repo": "sindresorhus/ky",
+      "checkout": "ky",
+      "commit": "3541888878c4d303a8bc2ad61815f4e048f55a5d",
+      "task_statement": "Rename the exported function `mergeHeaders` defined in `source/utils/merge.ts` to `mergeKyHeaders`, and update every TypeScript caller and import of it inside `source/`. Do not change behaviour. Keep the diff to the files that actually use the symbol.",
+      "symbols": {
+        "phantom": "mergeHeaders",
+        "sirius": "mergeHeaders",
+        "lang": "typescript"
+      },
+      "expected_callers": [
+        {"file": "source/core/Ky.ts", "line": 486, "kind": "call"},
+        {"file": "source/core/Ky.ts", "line": 525, "kind": "call"}
+      ],
+      "expected_imports": [
+        {"file": "source/core/Ky.ts", "line": 27}
+      ],
+      "verifier": {
+        "commands": [
+          {"id": "ky-build", "argv": ["npm", "run", "build"], "cwd": ".", "timeout_s": 600},
+          {"id": "ky-tsc-test", "argv": ["./node_modules/.bin/tsc", "-p", "tsconfig.test.json", "--noEmit"], "cwd": ".", "timeout_s": 600},
+          {"id": "ky-ava", "argv": ["./node_modules/.bin/ava", "test/merge.ts", "test/headers.ts"], "cwd": ".", "timeout_s": 600}
+        ]
+      },
+      "audit": {
+        "ignore": ["node_modules/**", ".git/**", "distribution/**", "coverage/**"],
+        "checks": [
+          {
+            "kind": "pattern_present",
+            "pattern": "\\bmergeKyHeaders\\b",
+            "roots": ["source"],
+            "min": 1,
+            "label": "renamed export `mergeKyHeaders` present in source/",
+            "role": "caller"
+          },
+          {
+            "kind": "pattern_absent",
+            "pattern": "\\bmergeHeaders\\b",
+            "roots": ["source"],
+            "label": "zero remaining `mergeHeaders` in source/ (incl. Ky.ts:27 import)",
+            "role": "caller"
+          },
+          {
+            "kind": "site_match",
+            "file": "source/utils/merge.ts",
+            "line": 73,
+            "pattern": "\\bmergeKyHeaders\\b",
+            "label": "definition renamed at source/utils/merge.ts:73",
+            "role": "caller"
+          },
+          {
+            "kind": "site_match",
+            "file": "source/core/Ky.ts",
+            "line": 486,
+            "pattern": "\\bmergeKyHeaders\\b",
+            "label": "caller updated at source/core/Ky.ts:486",
+            "role": "caller"
+          },
+          {
+            "kind": "site_match",
+            "file": "source/core/Ky.ts",
+            "line": 525,
+            "pattern": "\\bmergeKyHeaders\\b",
+            "label": "caller updated at source/core/Ky.ts:525",
+            "role": "caller"
+          },
+          {
+            "kind": "files_only",
+            "allow": ["source/utils/merge.ts", "source/core/Ky.ts"],
+            "ignore": ["node_modules/**", ".git/**", "distribution/**", "coverage/**"],
+            "label": "edits limited to source/utils/merge.ts + source/core/Ky.ts",
+            "role": "scope"
+          }
+        ]
+      }
+    },
+    {
+      "task_id": "b-rust-ripgrep-search-path",
+      "lang": "rust",
+      "bucket": "semantic_wall_rust_warm_ra",
+      "repo": "BurntSushi/ripgrep",
+      "checkout": "ripgrep",
+      "commit": "3e85c6c148fdce38a99ceeb9d2780dc7b03b4a4f",
+      "task_statement": "Rename `Searcher::search_path` (defined in `crates/searcher/src/searcher/mod.rs`) to `search_file_path` and update only its callers. Two other symbols in `crates/core/search.rs` share the name `search_path`: the method on `SearchWorker` and a free function. They are shadowed symbols, not the target, and must not be renamed or otherwise edited.",
+      "symbols": {
+        "phantom": "Searcher::search_path",
+        "sirius": "Searcher::search_path",
+        "lang": "rust"
+      },
+      "env": {
+        "RUSTUP_TOOLCHAIN": "1.99.1"
+      },
+      "expected_callers": [
+        {"file": "crates/core/search.rs", "line": 423, "kind": "call"},
+        {"file": "crates/core/search.rs", "line": 431, "kind": "call"},
+        {"file": "crates/core/search.rs", "line": 439, "kind": "call"},
+        {"file": "crates/grep/examples/simplegrep.rs", "line": 58, "kind": "call"}
+      ],
+      "shadowed_symbols": [
+        {"file": "crates/core/search.rs", "line": 376, "symbol": "SearchWorker::search_path", "call_sites": [267, 333, 354, 366]},
+        {"file": "crates/core/search.rs", "line": 414, "symbol": "fn search_path", "call_sites": [381, 383]}
+      ],
+      "verifier": {
+        "commands": [
+          {"id": "rg-cargo-check", "argv": ["cargo", "check", "--workspace", "--lib", "--bins", "--tests", "--examples", "--offline"], "cwd": ".", "timeout_s": 1800},
+          {"id": "rg-test-searcher", "argv": ["cargo", "test", "-p", "grep-searcher", "--offline"], "cwd": ".", "timeout_s": 1800},
+          {"id": "rg-test-example", "argv": ["cargo", "test", "--example", "simplegrep", "--offline"], "cwd": "crates/grep", "timeout_s": 1800}
+        ]
+      },
+      "audit": {
+        "ignore": ["target/**", ".git/**"],
+        "checks": [
+          {
+            "kind": "pattern_present",
+            "pattern": "fn search_file_path\\b",
+            "roots": ["crates/searcher/src/searcher/mod.rs"],
+            "min": 1,
+            "label": "`Searcher::search_file_path` defined",
+            "role": "caller"
+          },
+          {
+            "kind": "pattern_absent",
+            "pattern": "fn search_path\\b",
+            "roots": ["crates/searcher/src/searcher/mod.rs"],
+            "label": "no `fn search_path` left in the Searcher module",
+            "role": "caller"
+          },
+          {
+            "kind": "pattern_present",
+            "pattern": "fn search_path\\b",
+            "roots": ["crates/core/search.rs"],
+            "min": 2,
+            "label": "shadowed `SearchWorker::search_path` + free `fn search_path` still defined",
+            "role": "scope"
+          },
+          {
+            "kind": "site_match",
+            "file": "crates/core/search.rs",
+            "line": 376,
+            "pattern": "fn search_path\\b",
+            "label": "shadowed SearchWorker::search_path definition untouched",
+            "role": "scope"
+          },
+          {
+            "kind": "site_match",
+            "file": "crates/core/search.rs",
+            "line": 414,
+            "pattern": "^fn search_path<",
+            "label": "free fn search_path definition untouched",
+            "role": "scope"
+          },
+          {
+            "kind": "site_match",
+            "file": "crates/core/search.rs",
+            "line": 267,
+            "pattern": "\\bsearch_path\\b",
+            "label": "shadowed call site search.rs:267 untouched",
+            "role": "scope"
+          },
+          {
+            "kind": "site_match",
+            "file": "crates/core/search.rs",
+            "line": 333,
+            "pattern": "\\bsearch_path\\b",
+            "label": "shadowed call site search.rs:333 untouched",
+            "role": "scope"
+          },
+          {
+            "kind": "site_match",
+            "file": "crates/core/search.rs",
+            "line": 354,
+            "pattern": "\\bsearch_path\\b",
+            "label": "shadowed call site search.rs:354 untouched",
+            "role": "scope"
+          },
+          {
+            "kind": "site_match",
+            "file": "crates/core/search.rs",
+            "line": 366,
+            "pattern": "\\bsearch_path\\b",
+            "label": "shadowed call site search.rs:366 untouched",
+            "role": "scope"
+          },
+          {
+            "kind": "site_match",
+            "file": "crates/core/search.rs",
+            "line": 381,
+            "pattern": "=> search_path\\(",
+            "label": "free fn call site search.rs:381 untouched",
+            "role": "scope"
+          },
+          {
+            "kind": "site_match",
+            "file": "crates/core/search.rs",
+            "line": 383,
+            "pattern": "=> search_path\\(",
+            "label": "free fn call site search.rs:383 untouched",
+            "role": "scope"
+          },
+          {
+            "kind": "site_match",
+            "file": "crates/core/search.rs",
+            "line": 423,
+            "pattern": "search_file_path\\(",
+            "label": "Searcher caller updated at search.rs:423",
+            "role": "caller"
+          },
+          {
+            "kind": "site_match",
+            "file": "crates/core/search.rs",
+            "line": 431,
+            "pattern": "search_file_path\\(",
+            "label": "Searcher caller updated at search.rs:431",
+            "role": "caller"
+          },
+          {
+            "kind": "site_match",
+            "file": "crates/core/search.rs",
+            "line": 439,
+            "pattern": "search_file_path\\(",
+            "label": "Searcher caller updated at search.rs:439",
+            "role": "caller"
+          },
+          {
+            "kind": "site_match",
+            "file": "crates/grep/examples/simplegrep.rs",
+            "line": 58,
+            "pattern": "search_file_path\\(",
+            "label": "example caller updated at simplegrep.rs:58",
+            "role": "caller"
+          },
+          {
+            "kind": "files_only",
+            "allow": [
+              "crates/core/search.rs",
+              "crates/searcher/src/searcher/mod.rs",
+              "crates/grep/examples/simplegrep.rs"
+            ],
+            "ignore": ["target/**", ".git/**"],
+            "label": "edits limited to the 3 ripgrep files",
+            "role": "scope"
+          }
+        ]
+      }
+    },
+    {
+      "task_id": "b-ts-mcp-resource-url",
+      "lang": "typescript",
+      "bucket": "semantic_wall_ts_monorepo_warm_daemon",
+      "repo": "modelcontextprotocol/typescript-sdk",
+      "checkout": "mcp-ts-sdk",
+      "commit": "5ee54ee30ddc00a914a3d981880f87fdce0e6246",
+      "task_statement": "Rename `resourceUrlFromServerUrl` (defined in `packages/core-internal/src/shared/authUtils.ts`) to `toOAuthResourceUrl` across its definition, the public barrel re-export, cross-package callers, examples, and unit tests. Documentation under `docs/` describes behaviour and must not be edited.",
+      "symbols": {
+        "phantom": "resourceUrlFromServerUrl",
+        "sirius": "resourceUrlFromServerUrl",
+        "lang": "typescript"
+      },
+      "expected_callers": [
+        {"file": "packages/core-internal/src/exports/public/index.ts", "line": 40, "kind": "re_export"},
+        {"file": "packages/client/src/client/auth.ts", "line": 30, "kind": "import"},
+        {"file": "packages/client/src/client/auth.ts", "line": 1548, "kind": "call"},
+        {"file": "examples/guides/clients/oauth.examples.ts", "line": 27, "kind": "import"},
+        {"file": "examples/guides/clients/oauth.examples.ts", "line": 174, "kind": "call"},
+        {"file": "packages/core-internal/test/shared/authUtils.test.ts", "line": 1, "kind": "test"}
+      ],
+      "verifier": {
+        "commands": [
+          {"id": "mcp-tsgo-core-internal", "argv": ["../../node_modules/.bin/tsgo", "-p", "tsconfig.json", "--noEmit"], "cwd": "packages/core-internal", "timeout_s": 900},
+          {"id": "mcp-tsgo-client", "argv": ["../../node_modules/.bin/tsgo", "-p", "tsconfig.json", "--noEmit"], "cwd": "packages/client", "timeout_s": 900},
+          {"id": "mcp-tsgo-examples", "argv": ["../node_modules/.bin/tsgo", "-p", "tsconfig.json", "--noEmit"], "cwd": "examples", "timeout_s": 900},
+          {"id": "mcp-vitest-authutils", "argv": ["../../node_modules/.bin/vitest", "run", "test/shared/authUtils.test.ts"], "cwd": "packages/core-internal", "timeout_s": 600}
+        ]
+      },
+      "audit": {
+        "ignore": ["node_modules/**", ".git/**", "dist/**", "**/dist/**", "coverage/**", "*.tsbuildinfo"],
+        "checks": [
+          {
+            "kind": "pattern_present",
+            "pattern": "\\btoOAuthResourceUrl\\b",
+            "roots": ["packages", "examples"],
+            "min": 1,
+            "label": "renamed `toOAuthResourceUrl` present in packages/ + examples/",
+            "role": "caller"
+          },
+          {
+            "kind": "pattern_absent",
+            "pattern": "\\bresourceUrlFromServerUrl\\b",
+            "roots": ["packages", "examples"],
+            "label": "zero remaining `resourceUrlFromServerUrl` in packages/ + examples/",
+            "role": "caller"
+          },
+          {
+            "kind": "site_match",
+            "file": "packages/core-internal/src/shared/authUtils.ts",
+            "line": 11,
+            "pattern": "\\btoOAuthResourceUrl\\b",
+            "label": "definition renamed at authUtils.ts:11",
+            "role": "caller"
+          },
+          {
+            "kind": "site_match",
+            "file": "packages/core-internal/src/exports/public/index.ts",
+            "line": 40,
+            "pattern": "\\btoOAuthResourceUrl\\b",
+            "label": "barrel re-export updated at index.ts:40",
+            "role": "caller"
+          },
+          {
+            "kind": "site_match",
+            "file": "packages/client/src/client/auth.ts",
+            "line": 30,
+            "pattern": "\\btoOAuthResourceUrl\\b",
+            "label": "client import updated at auth.ts:30",
+            "role": "caller"
+          },
+          {
+            "kind": "site_match",
+            "file": "packages/client/src/client/auth.ts",
+            "line": 1548,
+            "pattern": "\\btoOAuthResourceUrl\\b",
+            "label": "cross-package call updated at auth.ts:1548",
+            "role": "caller"
+          },
+          {
+            "kind": "site_match",
+            "file": "examples/guides/clients/oauth.examples.ts",
+            "line": 27,
+            "pattern": "\\btoOAuthResourceUrl\\b",
+            "label": "example import updated at oauth.examples.ts:27",
+            "role": "caller"
+          },
+          {
+            "kind": "site_match",
+            "file": "examples/guides/clients/oauth.examples.ts",
+            "line": 174,
+            "pattern": "\\btoOAuthResourceUrl\\b",
+            "label": "example call updated at oauth.examples.ts:174",
+            "role": "caller"
+          },
+          {
+            "kind": "paths_untouched",
+            "prefixes": ["docs"],
+            "ignore": ["node_modules/**", ".git/**"],
+            "label": "docs/ untouched",
+            "role": "scope"
+          },
+          {
+            "kind": "files_only",
+            "allow": [
+              "packages/core-internal/src/shared/authUtils.ts",
+              "packages/core-internal/src/exports/public/index.ts",
+              "packages/core-internal/test/shared/authUtils.test.ts",
+              "packages/client/src/client/auth.ts",
+              "examples/guides/clients/oauth.examples.ts"
+            ],
+            "ignore": ["node_modules/**", ".git/**", "dist/**", "**/dist/**", "coverage/**", "*.tsbuildinfo"],
+            "label": "edits limited to the 5 intent files",
+            "role": "scope"
+          }
+        ]
+      }
+    }
+  ]
+}

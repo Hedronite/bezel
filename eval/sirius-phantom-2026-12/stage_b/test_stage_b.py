@@ -52,6 +52,9 @@ def validate(instance, schema, path="$"):
     if "minimum" in schema and isinstance(instance, (int, float)):
         if instance < schema["minimum"]:
             errors.append(f"{path}: {instance} < {schema['minimum']}")
+    if "maximum" in schema and isinstance(instance, (int, float)):
+        if instance > schema["maximum"]:
+            errors.append(f"{path}: {instance} > {schema['maximum']}")
     if isinstance(instance, dict):
         for key in schema.get("required") or []:
             if key not in instance:
@@ -213,8 +216,14 @@ def shim(bin_dir: Path, name: str, body: str) -> None:
     path.chmod(0o755)
 
 
-def write_shims(bin_dir: Path, *, fract_exact: bool = True) -> None:
+def write_shims(
+    bin_dir: Path,
+    *,
+    fract_exact: bool = True,
+    fract_symbol: dict | None = None,
+) -> None:
     exact_json = "True" if fract_exact else "False"  # Python literal inside the shim
+    symbol_literal = repr(fract_symbol) if fract_symbol else "None"
     shim(
         bin_dir,
         "fract",
@@ -227,7 +236,7 @@ if log:
 if args and args[0] == "index":
     print(json.dumps({{"ok": True, "data": {{}}}})); sys.exit(0)
 if args and args[0] == "impact":
-    print(json.dumps({{"ok": True, "data": {{"intra_repo_exact": {exact_json}, "exact": {exact_json}, "groups": [], "tests": [], "parse_skipped_files": 0}}}})); sys.exit(0)
+    print(json.dumps({{"ok": True, "data": {{"intra_repo_exact": {exact_json}, "exact": {exact_json}, "symbol": {symbol_literal}, "groups": [], "tests": [], "parse_skipped_files": 0}}}})); sys.exit(0)
 if args and args[0] == "callers":
     print(json.dumps({{"ok": True, "data": {{"hits": [], "truncated": False}}}})); sys.exit(0)
 print(json.dumps({{"ok": True, "data": {{}}}}))
@@ -597,6 +606,104 @@ class ArmTests(unittest.TestCase):
         sirius_log = ws.dir / "sirius.log"
         self.assertFalse(sirius_log.exists() and "impact" in sirius_log.read_text())
 
+    def test_hybrid_escalates_ts_double_colon_to_path_line(self):
+        """Phase 1 resolves file.ts::Name to path:line before Sirius is asked."""
+        ws = Workspace()
+        bin_dir = ws.dir / "shims"
+        write_shims(
+            bin_dir,
+            fract_exact=False,
+            fract_symbol={"path": "src/a.ts", "line": 1},
+        )
+        sirius_log = ws.dir / "sirius.log"
+        task = fixture_task(
+            broker="sirius",
+            env={
+                "SIRIUS_LOG_FILE": str(sirius_log),
+                "FRACT_LOG_FILE": str(ws.dir / "fract.log"),
+            },
+        )
+        ws.write_tasks(task)
+
+        def script(n, body):
+            if n == 0:
+                return None, assistant_tool_call(
+                    "hybrid_impact", {"symbol": "src/a.ts::targetSym"}
+                )
+            if n == 1:
+                return None, assistant_tool_call(
+                    "edit_file",
+                    {
+                        "path": "src/a.ts",
+                        "old": "targetSym",
+                        "new": "targetSymRenamed",
+                        "replace_all": True,
+                    },
+                    call_id="call_2",
+                )
+            return None, assistant_final()
+
+        server = MockLLM(script)
+        try:
+            os.environ["TEST_KEY"] = "sk-fixture-123"
+            code, rows = run_cli(ws, server, "--arms", "hybrid", "--bin-dir", str(bin_dir))
+            self.assertEqual(code, 0)
+            row = rows[0]
+            self.assertTrue(row["escalated"], row)
+            calls = sirius_log.read_text(encoding="utf-8")
+            self.assertIn("impact src/a.ts:1 ", calls)
+            self.assertNotIn("::", calls)
+            self.assertTrue(row["pass"], row["failed_checks"])
+        finally:
+            server.close()
+            ws.cleanup()
+
+    def test_tool_stdout_bytes_and_arm_order_index(self):
+        ws = Workspace()
+        bin_dir = ws.dir / "shims"
+        write_shims(bin_dir)
+        ws.write_tasks(fixture_task())
+
+        state = {"i": 0}
+
+        def script(n, body):
+            if len(body.get("messages") or []) <= 2:
+                state["i"] = 0  # new session: system + user only
+            i = state["i"]
+            state["i"] += 1
+            if i == 0:
+                return None, assistant_tool_call("list_files", {"path": ".", "depth": 1})
+            if i == 1:
+                return None, assistant_tool_call(
+                    "edit_file",
+                    {
+                        "path": "src/a.ts",
+                        "old": "targetSym",
+                        "new": "targetSymRenamed",
+                        "replace_all": True,
+                    },
+                    call_id="call_2",
+                )
+            return None, assistant_final()
+
+        server = MockLLM(script)
+        try:
+            os.environ["TEST_KEY"] = "sk-fixture-123"
+            code, rows = run_cli(
+                ws, server, "--arms", "rg,phantom", "--bin-dir", str(bin_dir)
+            )
+            self.assertEqual(code, 0)
+            self.assertEqual(len(rows), 2)
+            slots = sorted(r["arm_order_index"] for r in rows)
+            self.assertEqual(slots, [0, 1])
+            for row in rows:
+                self.assertGreater(row["tool_stdout_bytes"], 0, row)
+                self.assertTrue(row["pass"], row["failed_checks"])
+                self.assertEqual(validate(row, SCHEMA), [])
+        finally:
+            server.close()
+            ws.cleanup()
+
     def test_turn_cap_is_enforced(self):
         ws = Workspace()
         try:
@@ -753,6 +860,27 @@ class ArmTests(unittest.TestCase):
 
 
 class ToolTests(unittest.TestCase):
+    def test_sirius_symbol_translation(self):
+        resolve = runner.Session._sirius_symbol
+        # Phase 1 resolved the definition: use path:line.
+        self.assertEqual(
+            resolve("mergeHeaders", {"data": {"symbol": {"path": "source/utils/merge.ts", "line": 73}}}),
+            "source/utils/merge.ts:73",
+        )
+        # Phase 1 failed on a file.ts::Name request: strip to the bare name.
+        self.assertEqual(resolve("source/utils/merge.ts::mergeHeaders", {"ok": False}), "mergeHeaders")
+        # Rust qualified names and bare names pass through unchanged.
+        self.assertEqual(resolve("Searcher::search_path", None), "Searcher::search_path")
+        self.assertEqual(resolve("mergeHeaders", {"data": {}}), "mergeHeaders")
+
+    def test_user_prompt_is_arm_neutral(self):
+        task = fixture_task()
+        task["definition"] = {"file": "src/a.ts", "line": 1}
+        prompt = runner.user_prompt(task)
+        self.assertIn("`targetSym` defined at `src/a.ts:1`", prompt)
+        self.assertIn("path:line", prompt)
+        self.assertNotIn("::targetSym", prompt)
+
     def test_edit_file_requires_unique_match(self):
         ws = Workspace(files={"src/a.ts": "x = 1;\nx = 1;\n"})
         try:

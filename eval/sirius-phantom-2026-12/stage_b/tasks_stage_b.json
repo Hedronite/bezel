@@ -30,6 +30,7 @@
         "sirius": "mergeHeaders",
         "lang": "typescript"
       },
+      "definition": {"file": "source/utils/merge.ts", "line": 73},
       "expected_callers": [
         {"file": "source/core/Ky.ts", "line": 486, "kind": "call"},
         {"file": "source/core/Ky.ts", "line": 525, "kind": "call"}
@@ -109,6 +110,7 @@
         "sirius": "Searcher::search_path",
         "lang": "rust"
       },
+      "definition": {"file": "crates/searcher/src/searcher/mod.rs", "line": 658},
       "env": {
         "RUSTUP_TOOLCHAIN": "1.99.1"
       },
@@ -278,6 +280,7 @@
         "sirius": "resourceUrlFromServerUrl",
         "lang": "typescript"
       },
+      "definition": {"file": "packages/core-internal/src/shared/authUtils.ts", "line": 11},
       "expected_callers": [
         {"file": "packages/core-internal/src/exports/public/index.ts", "line": 40, "kind": "re_export"},
         {"file": "packages/client/src/client/auth.ts", "line": 30, "kind": "import"},

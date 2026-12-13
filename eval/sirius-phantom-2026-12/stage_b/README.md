@@ -51,6 +51,15 @@ A session passes only when **all** hold:
 `false_confidence` (FCR) = `claimed_exact && !pass` — the Stage A definition,
 carried over so a confident wrong answer is visible rather than hidden.
 
+Each receipt also records `tool_stdout_bytes` (total UTF-8 bytes of tool result
+payloads fed back into the message stream) and `arm_order_index` (the arm's
+0–3 execution slot in a deterministic per-(task, replicate) shuffle, so arm
+order is not confounded with warm caches).
+
+Prompts are arm-neutral: the target is given as a bare/qualified symbol name plus
+its defining `path:line`. The hybrid arm resolves that location through Phantom
+before escalating, because Sirius accepts `path:line` but not `file.ts::Name`.
+
 ## Files
 
 | File | Purpose |

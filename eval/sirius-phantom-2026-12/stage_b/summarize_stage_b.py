@@ -89,16 +89,18 @@ def main(argv: list[str] | None = None) -> int:
     # ---- per-session matrix -------------------------------------------
     print("## Session matrix\n")
     print(
-        "| Task | Arm | Rep | Pass | Verifier | Missed | Unintended | Viol | Esc | FCR | Turns | Tools | Wall ms | Prompt | Cached | Completion | Term |"
+        "| Task | Arm | Rep | Slot | Pass | Verifier | Missed | Unintended | Viol | Esc | FCR | Turns | Tools | Wall ms | Tool bytes | Prompt | Cached | Completion | Term |"
     )
-    print("| --- | --- | ---: | --- | --- | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
+    print("| --- | --- | ---: | ---: | --- | --- | ---: | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |")
     for row in sorted(rows, key=lambda r: (r["task_id"], ARMS.index(r["arm"]), r["replicate"])):
         print(
             f"| `{row['task_id']}` | `{row['arm']}` | {row['replicate']} | "
+            f"{row.get('arm_order_index', '—')} | "
             f"{'PASS' if row['pass'] else 'fail'} | {'ok' if row['verifier_ok'] else 'fail'} | "
             f"{row['missed_callers']} | {row['unintended_edits']} | {row['cross_arm_violations']} | "
             f"{'yes' if row['escalated'] else 'no'} | {1 if row['false_confidence'] else 0} | "
             f"{row['turns']} | {row['tool_calls']} | {row['wall_ms']} | "
+            f"{row.get('tool_stdout_bytes', 0)} | "
             f"{row['prompt_tokens']} | {row['cached_input_tokens']} | {row['completion_tokens']} | "
             f"`{row['termination_reason']}` |"
         )
@@ -107,9 +109,9 @@ def main(argv: list[str] | None = None) -> int:
     # ---- aggregates ----------------------------------------------------
     print("## Aggregate by task and arm\n")
     print(
-        "| Task | Arm | N | Pass | FCR | Mean missed | Mean unintended | Viol | Mean prompt | Mean cached | Mean completion | p50 ms | p95 ms | p50 turns |"
+        "| Task | Arm | N | Pass | FCR | Mean missed | Mean unintended | Viol | Mean tool bytes | Mean prompt | Mean cached | Mean completion | p50 ms | p95 ms | p50 turns |"
     )
-    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    print("| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         groups[(row["task_id"], row["arm"])].append(row)
@@ -121,6 +123,7 @@ def main(argv: list[str] | None = None) -> int:
             f"| `{task_id}` | `{arm}` | {n} | {passes}/{n} ({pct(passes, n)}) | {fcr}/{n} | "
             f"{mean([r['missed_callers'] for r in group])} | {mean([r['unintended_edits'] for r in group])} | "
             f"{sum(r['cross_arm_violations'] for r in group)} | "
+            f"{mean([r.get('tool_stdout_bytes', 0) for r in group])} | "
             f"{mean([r['prompt_tokens'] for r in group])} | {mean([r['cached_input_tokens'] for r in group])} | "
             f"{mean([r['completion_tokens'] for r in group])} | "
             f"{p50([r['wall_ms'] for r in group])} | {p95([r['wall_ms'] for r in group])} | "
@@ -130,9 +133,9 @@ def main(argv: list[str] | None = None) -> int:
 
     print("## Aggregate by arm\n")
     print(
-        "| Arm | N | Pass | FCR | Violations | Mean prompt | Mean cached | Mean completion | Mean reasoning | p50 ms | p95 ms |"
+        "| Arm | N | Pass | FCR | Violations | Mean tool bytes | Mean prompt | Mean cached | Mean completion | Mean reasoning | p50 ms | p95 ms |"
     )
-    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    print("| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
     by_arm: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         by_arm[row["arm"]].append(row)
@@ -146,6 +149,7 @@ def main(argv: list[str] | None = None) -> int:
         print(
             f"| `{arm}` | {n} | {passes}/{n} ({pct(passes, n)}) | {fcr}/{n} | "
             f"{sum(r['cross_arm_violations'] for r in group)} | "
+            f"{mean([r.get('tool_stdout_bytes', 0) for r in group])} | "
             f"{mean([r['prompt_tokens'] for r in group])} | {mean([r['cached_input_tokens'] for r in group])} | "
             f"{mean([r['completion_tokens'] for r in group])} | {mean([r['reasoning_tokens'] for r in group])} | "
             f"{p50([r['wall_ms'] for r in group])} | {p95([r['wall_ms'] for r in group])} |"

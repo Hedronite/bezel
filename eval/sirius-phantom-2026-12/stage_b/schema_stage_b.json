@@ -14,6 +14,7 @@
     "commit",
     "arm",
     "replicate",
+    "arm_order_index",
     "seed",
     "backend",
     "model",
@@ -21,6 +22,7 @@
     "wall_ms",
     "turns",
     "tool_calls",
+    "tool_stdout_bytes",
     "prompt_tokens",
     "cached_input_tokens",
     "completion_tokens",
@@ -54,6 +56,12 @@
     "commit": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
     "arm": {"type": "string", "enum": ["rg", "phantom", "sirius", "hybrid"]},
     "replicate": {"type": "integer", "minimum": 0},
+    "arm_order_index": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 3,
+      "description": "Execution slot of this arm within the randomized order for its (task, replicate); 0 runs first."
+    },
     "seed": {"type": "integer"},
     "backend": {"type": "string", "enum": ["openai-compat"]},
     "model": {"type": "string"},
@@ -63,6 +71,11 @@
     "phantom_index_ms": {"type": ["integer", "null"], "minimum": 0},
     "wall_ms": {"type": "integer", "minimum": 0},
     "tool_ms": {"type": "integer", "minimum": 0},
+    "tool_stdout_bytes": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Total UTF-8 bytes of tool result payloads fed back into the message stream."
+    },
     "verify_ms": {"type": ["integer", "null"], "minimum": 0},
     "turns": {"type": "integer", "minimum": 0},
     "tool_calls": {"type": "integer", "minimum": 0},

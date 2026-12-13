@@ -37,6 +37,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import random
 import re
 import shutil
 import subprocess
@@ -304,7 +305,11 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
         },
     },
     "phantom_impact": {
-        "description": "What a change to a symbol reaches (Phantom impact, depth 1-5).",
+        "description": (
+            "What a change to a symbol reaches (Phantom impact, depth 1-5). "
+            "Accepted symbol forms: bare name (`mergeHeaders`), qualified name "
+            "(`Type::method`), or `path:line`. Do not pass `file.ts::Name`."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
@@ -343,7 +348,12 @@ TOOL_SPECS: dict[str, dict[str, Any]] = {
         },
     },
     "sirius_impact": {
-        "description": "Provenance-tagged callers and references (Sirius impact --strict-provenance).",
+        "description": (
+            "Provenance-tagged callers and references (Sirius impact --strict-provenance). "
+            "Accepted symbol forms: bare name (`mergeHeaders`), qualified name "
+            "(`Type::method`), or `path:line` such as `source/utils/merge.ts:73`. "
+            "`file.ts::Name` is NOT accepted by Sirius; use `path:line` instead."
+        ),
         "parameters": {
             "type": "object",
             "properties": {"symbol": {"type": "string"}},
@@ -409,6 +419,7 @@ class Session:
         self.trace = trace
         self.tool_ms = 0
         self.tool_calls = 0
+        self.tool_stdout_bytes = 0
         self.by_name: dict[str, int] = {}
         self.violations: list[dict[str, Any]] = []
         self.cross_arm_violations = 0
@@ -631,6 +642,33 @@ class Session:
             argv += ["--scope", str(scope)]
         return self._sirius(argv, timeout=max(self.tool_timeout_s, 600))
 
+    @staticmethod
+    def _sirius_symbol(requested: str, phase1: dict[str, Any] | None) -> str:
+        """Translate a Phantom-resolved symbol into a form Sirius accepts.
+
+        Sirius takes a bare name, a qualified name, or ``path:line`` — never
+        ``file.ts::Name``. Phantom's impact payload resolves the definition to
+        ``{path, line}``; when that resolution is missing we strip a
+        ``file.ts::`` prefix back to the bare name.
+        """
+        data = (phase1 or {}).get("data") or {}
+        resolved = data.get("symbol") or {}
+        path = resolved.get("path")
+        line = resolved.get("line")
+        if path and line:
+            text = str(path)
+            if text.startswith("/"):
+                try:
+                    text = str(Path(text).resolve().relative_to(Path.cwd()))
+                except Exception:
+                    pass
+            return f"{text}:{line}"
+        if "::" in requested:
+            head, tail = requested.split("::", 1)
+            if head.endswith((".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs")):
+                return tail
+        return requested
+
     def hybrid_impact(self, args: dict[str, Any]) -> dict[str, Any]:
         symbol = str(args["symbol"])
         phase1 = self.phantom_impact({"symbol": symbol, "depth": 1})
@@ -649,13 +687,15 @@ class Session:
             reasons.append("phantom_error")
         if not reasons:
             return {"ok": True, "escalated": False, "phase1": phase1, "callers": callers}
-        phase2 = self.sirius_impact({"symbol": symbol})
+        sirius_symbol = self._sirius_symbol(symbol, phase1)
+        phase2 = self.sirius_impact({"symbol": sirius_symbol})
         self.escalated = True
         self.escalation_reasons = sorted(set(reasons))
         return {
             "ok": bool(phase2.get("ok")),
             "escalated": True,
             "escalation_reasons": self.escalation_reasons,
+            "sirius_symbol": sirius_symbol,
             "phase1": phase1,
             "callers": callers,
             "phase2": phase2,
@@ -810,12 +850,23 @@ def stop_daemons(env: dict[str, str], cwd: Path) -> None:
 # --------------------------------------------------------------------------
 
 
+def randomized_arm_order(arms: list[str], task_id: str, replicate: int, seed: int) -> list[str]:
+    """Deterministic per-(task, replicate) arm shuffle; index is the slot."""
+    order = list(arms)
+    random.Random(f"{task_id}|{replicate}|{seed}").shuffle(order)
+    return order
+
+
 def user_prompt(task: dict[str, Any]) -> str:
     callers = task.get("expected_callers") or []
     shadowed = task.get("shadowed_symbols") or []
+    definition = task.get("definition") or {}
+    symbol = definition.get("symbol") or task["symbols"]["phantom"]
+    location = f"{definition['file']}:{definition['line']}" if definition.get("file") else None
     parts = [
         f"Repository: {task['repo']} @ {task['commit'][:12]}",
-        f"Target symbol: `{task['symbols']['phantom']}`",
+        f"Language: {task['lang']}",
+        f"Target symbol: `{symbol}`" + (f" defined at `{location}`" if location else ""),
         "",
         "Task:",
         task["task_statement"].strip(),
@@ -824,6 +875,8 @@ def user_prompt(task: dict[str, Any]) -> str:
         "- Edit only the files the rename actually requires.",
         "- Do not modify documentation, build outputs, or tests beyond the rename itself.",
         "- Verify your work with the provided verification tool before you finish.",
+        "- When you query a tool for this symbol, pass the bare name or the `path:line`",
+        "  location shown above; `file.ts::Name` is not a portable symbol form.",
     ]
     if shadowed:
         parts.append("- Several symbols share this name. Rename only the one described; shadowed")
@@ -928,6 +981,7 @@ def run_agent(
             text = json.dumps(result, ensure_ascii=False)
             if len(text) > TOOL_RESULT_LIMIT:
                 text = text[:TOOL_RESULT_LIMIT] + "…<truncated>"
+            session.tool_stdout_bytes += len(text.encode("utf-8"))
             messages.append(
                 {"role": "tool", "tool_call_id": call.get("id"), "content": text}
             )
@@ -952,6 +1006,7 @@ def run_session(
     arm: str,
     replicate: int,
     seed: int,
+    arm_order_index: int,
     args: argparse.Namespace,
     api: dict[str, Any],
     repos_dir: Path,
@@ -1031,6 +1086,7 @@ def run_session(
         row_extra = {
             "tool_ms": session.tool_ms,
             "tool_calls": session.tool_calls,
+            "tool_stdout_bytes": session.tool_stdout_bytes,
             "tool_calls_by_name": session.by_name,
             "cross_arm_violations": session.cross_arm_violations,
             "violations": session.violations,
@@ -1069,6 +1125,7 @@ def run_session(
         row_extra = {
             "tool_ms": 0,
             "tool_calls": 0,
+            "tool_stdout_bytes": 0,
             "tool_calls_by_name": {},
             "cross_arm_violations": 0,
             "violations": [],
@@ -1100,6 +1157,7 @@ def run_session(
         "commit": task["commit"],
         "arm": arm,
         "replicate": replicate,
+        "arm_order_index": arm_order_index,
         "seed": seed,
         "backend": "openai-compat",
         "model": args.model,
@@ -1109,6 +1167,7 @@ def run_session(
         "phantom_index_ms": row_extra["phantom_index_ms"],
         "wall_ms": loop.get("wall_ms", 0),
         "tool_ms": row_extra["tool_ms"],
+        "tool_stdout_bytes": row_extra["tool_stdout_bytes"],
         "verify_ms": verify_ms,
         "turns": loop.get("turns", 0),
         "tool_calls": row_extra["tool_calls"],
@@ -1237,13 +1296,18 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"error: missing checkout {base}", file=sys.stderr)
                 return 2
             for replicate in range(args.replicates):
-                for arm in arms:
-                    print(f"[stage-b] {task['task_id']} arm={arm} r={replicate}", flush=True)
+                order = randomized_arm_order(arms, task["task_id"], replicate, args.seed)
+                for arm_order_index, arm in enumerate(order):
+                    print(
+                        f"[stage-b] {task['task_id']} arm={arm} r={replicate} slot={arm_order_index}",
+                        flush=True,
+                    )
                     row = run_session(
                         task=task,
                         arm=arm,
                         replicate=replicate,
                         seed=args.seed + replicate,
+                        arm_order_index=arm_order_index,
                         args=args,
                         api=api,
                         repos_dir=args.repos_dir,

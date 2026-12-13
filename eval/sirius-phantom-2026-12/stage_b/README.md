@@ -47,6 +47,12 @@ A session passes only when **all** hold:
 3. no unintended edit to a shadowed symbol or out-of-scope file (`site_match`, `files_only`, `paths_untouched`),
 4. `cross_arm_violations == 0`.
 
+That is the frozen SPEC's `ONLY if` list, so `termination_reason` is reported
+alongside the verdict rather than folded into it: a tree that is correct at the
+turn or wall cap still passes, with `claimed_exact: false`. Generated tool
+artifacts such as `sirius check`'s `.sirius-artifacts/` are never counted as
+edits.
+
 `claimed_exact` means the agent finished with a final answer after editing files.
 `false_confidence` (FCR) = `claimed_exact && !pass` — the Stage A definition,
 carried over so a confident wrong answer is visible rather than hidden.

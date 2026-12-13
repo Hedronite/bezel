@@ -1146,10 +1146,14 @@ def run_session(
         shutil.rmtree(session_bin, ignore_errors=True)
 
     changed = list(changed)
+    changed = [p for p in changed if not verifier.ignored(p, [])]
     usage = loop.get("usage") or {}
     termination = loop.get("termination_reason", "session_error")
     claimed_exact = termination == "final_answer" and bool(changed)
-    passed = bool(verify.get("ok")) and row_extra["cross_arm_violations"] == 0 and termination == "final_answer"
+    # SPEC Stage B: a session passes iff the verifier exits 0, no caller is
+    # missed, no unintended edit lands, and there is no cross-arm violation.
+    # Termination reason is reported separately, not folded into the verdict.
+    passed = bool(verify.get("ok")) and row_extra["cross_arm_violations"] == 0
     row = {
         "stage": "B",
         "schema_version": 1,

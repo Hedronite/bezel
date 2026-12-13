@@ -156,6 +156,10 @@ def _tail(blob: bytes, limit: int = 1200) -> str:
 
 
 def ignored(rel: str, globs: list[str]) -> bool:
+    # Verifier/tool artifacts are never agent edits. `sirius check` persists
+    # snapshots and run logs under .sirius-artifacts/ inside the worktree.
+    if rel == ".sirius-artifacts" or rel.startswith(".sirius-artifacts/"):
+        return True
     for glob in globs:
         if glob.endswith("/**"):
             prefix = glob[:-3]

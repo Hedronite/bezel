@@ -539,6 +539,27 @@ class VerifierTests(unittest.TestCase):
         expected = {"packages/client/src/client/auth.ts", "examples/guides/clients/oauth.examples.ts"}
         self.assertTrue(expected <= scoped, f"missing file-scoped import checks: {expected - scoped}")
 
+    def test_tool_artifacts_are_not_edits(self):
+        """`sirius check` writes .sirius-artifacts/; it must not count as a change."""
+        ws = Workspace()
+        try:
+            task = fixture_task()
+            (ws.repo / ".sirius-artifacts" / "check-SNAP").mkdir(parents=True)
+            (ws.repo / ".sirius-artifacts" / "check-SNAP" / "run.log").write_text("x\n")
+            (ws.repo / ".sirius-artifacts" / "snapshots").mkdir(parents=True)
+            (ws.repo / ".sirius-artifacts" / "snapshots" / "SNAP.json").write_text("{}\n")
+            (ws.repo / "src/a.ts").write_text(
+                "export function targetSymRenamed() { return 1; }\n", encoding="utf-8"
+            )
+            result = verifier.verify_task(task, ws.repo, run_commands=False)
+            self.assertTrue(result["ok"], verifier.verify_summary(result))
+            self.assertEqual(result["unintended_edits"], 0)
+            files_only = [c for c in result["checks"] if c["kind"] == "files_only"][0]
+            self.assertEqual(files_only["unexpected"], [])
+            self.assertEqual(files_only["changed"], ["src/a.ts"])
+        finally:
+            ws.cleanup()
+
     def test_files_only_flags_out_of_scope_edit(self):
         ws = Workspace(files={"src/a.ts": "export const a = 1;\n", "src/b.ts": "export const b = 1;\n"})
         try:
@@ -784,6 +805,40 @@ class ArmTests(unittest.TestCase):
             self.assertEqual(rows[0]["turns"], 3)
             self.assertEqual(rows[0]["termination_reason"], "max_turns")
             self.assertFalse(rows[0]["claimed_exact"])
+        finally:
+            ws.cleanup()
+
+    def test_correct_tree_passes_even_at_the_turn_cap(self):
+        """SPEC: pass is the four verifier criteria, not a final-answer claim."""
+        ws = Workspace()
+        try:
+            ws.write_tasks(fixture_task())
+
+            def script(n, body):
+                if n == 0:
+                    return None, assistant_tool_call(
+                        "edit_file",
+                        {
+                            "path": "src/a.ts",
+                            "old": "targetSym",
+                            "new": "targetSymRenamed",
+                            "replace_all": True,
+                        },
+                    )
+                return None, assistant_tool_call("list_files", {"path": "."}, call_id=f"c{n}")
+
+            server = MockLLM(script)
+            try:
+                os.environ["TEST_KEY"] = "sk-fixture-123"
+                code, rows = run_cli(ws, server, "--arms", "rg", "--max-turns", "3")
+            finally:
+                server.close()
+            self.assertEqual(code, 0)
+            row = rows[0]
+            self.assertEqual(row["termination_reason"], "max_turns")
+            self.assertTrue(row["pass"], row["failed_checks"])
+            self.assertFalse(row["claimed_exact"])
+            self.assertFalse(row["false_confidence"])
         finally:
             ws.cleanup()
 

@@ -88,6 +88,7 @@ COMMON_BINS = (
 SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"]
 
 TOOL_RESULT_LIMIT = 20000
+DEFAULT_USER_AGENT = "sirius-stage-b-pilot/1.0"
 MYSTERY_SYSTEM = (
     "You are a careful refactoring agent. You work inside a disposable git worktree of a "
     "real repository. Complete the requested rename exactly, keep the change minimal, and "
@@ -179,6 +180,7 @@ def post_chat(
     extra_headers: dict[str, str],
     timeout_s: float,
     seed: int | None,
+    user_agent: str = DEFAULT_USER_AGENT,
     max_retries: int = 4,
 ) -> dict[str, Any]:
     url = base_url.rstrip("/") + "/chat/completions"
@@ -195,6 +197,7 @@ def post_chat(
     headers = {
         "Content-Type": "application/json",
         "Authorization": f"Bearer {api_key}",
+        "User-Agent": user_agent,
         **extra_headers,
     }
     attempt = 0
@@ -929,6 +932,7 @@ def run_agent(
                 extra_headers=api["extra_headers"],
                 timeout_s=request_budget,
                 seed=seed,
+                user_agent=api.get("user_agent") or DEFAULT_USER_AGENT,
             )
         except ApiError as exc:
             termination = "api_error"
@@ -1234,13 +1238,14 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--tasks", type=Path, required=True)
     ap.add_argument("--repos-dir", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
-    ap.add_argument("--traces", type=Path, default=None)
+    ap.add_argument("--traces", "--traces-dir", dest="traces", type=Path, default=None)
     ap.add_argument("--backend", choices=["openai-compat"], default="openai-compat")
     ap.add_argument("--base-url", default="")
     ap.add_argument("--model", default="")
     ap.add_argument("--api-key-env", default="")
     ap.add_argument("--api-key-stdin", action="store_true")
     ap.add_argument("--extra-header", action="append", default=[])
+    ap.add_argument("--user-agent", default=DEFAULT_USER_AGENT)
     ap.add_argument("--max-turns", type=int, default=25)
     ap.add_argument("--max-wall-s", type=int, default=300)
     ap.add_argument("--replicates", type=int, default=3)
@@ -1277,6 +1282,7 @@ def main(argv: list[str] | None = None) -> int:
             "model": args.model,
             "api_key": resolve_api_key(args),
             "extra_headers": parse_extra_headers(args.extra_header),
+            "user_agent": args.user_agent,
         }
 
     args.run_id = now_iso()

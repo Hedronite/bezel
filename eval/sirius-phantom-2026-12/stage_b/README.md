@@ -94,6 +94,9 @@ python3 summarize_stage_b.py results_stage_b.jsonl --tasks tasks_stage_b.json \
 ```
 
 `--max-turns` defaults to `25`, `--max-wall-s` to `300`, `--replicates` to `3`.
+Requests carry a default `User-Agent` (`sirius-stage-b-pilot/1.0`, overridable with
+`--user-agent`); the free Command Code endpoint sits behind Cloudflare and rejects
+requests with Python's default agent.
 Sessions run in APFS-cloned worktrees under `--work-dir` (default
 `/tmp/sirius-stage-b.<pid>`), each with an isolated `PHANTOM_FRACTAL_DATA`
 directory; both are removed in `finally` even on error.

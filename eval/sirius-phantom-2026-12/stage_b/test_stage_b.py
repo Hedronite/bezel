@@ -567,6 +567,8 @@ class ArmTests(unittest.TestCase):
         self.assertIn("rg_search", row["tool_calls_by_name"])
         self.assertFalse(row["escalated"])
         self.assertEqual(server.headers[0]["Authorization"], "Bearer sk-fixture-123")
+        # Cloudflare fronts the free endpoint and rejects requests without a UA.
+        self.assertEqual(server.headers[0].get("User-Agent"), runner.DEFAULT_USER_AGENT)
 
     def test_phantom_arm(self):
         row, _ws, _server = self._run_arm("phantom")
